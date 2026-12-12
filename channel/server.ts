@@ -308,7 +308,26 @@ Bun.serve({
           if (net.family === 'IPv4' && !net.internal) ips.push(net.address)
         }
       }
-      return Response.json({ ips, preferred: ips[0] ?? 'unknown' })
+      const run = (cmd: string[]) => {
+        try {
+          const r = Bun.spawnSync(cmd, { stdout: 'pipe', stderr: 'ignore' })
+          return r.exitCode === 0 ? r.stdout.toString().trim() : ''
+        } catch { return '' }
+      }
+      const localName = run(['scutil', '--get', 'LocalHostName'])
+      let tailscale = ''
+      const ts = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+      if (existsSync(ts)) {
+        try { tailscale = (JSON.parse(run([ts, 'status', '--json']) || '{}').Self?.DNSName ?? '').replace(/\.$/, '') } catch {}
+      }
+      const lan = ips.filter(ip => !ip.startsWith('100.'))
+      return Response.json({
+        ips,
+        preferred: tailscale || (localName ? `${localName}.local` : lan[0] ?? ips[0] ?? 'unknown'),
+        lan: localName ? `${localName}.local` : lan[0] ?? '',
+        tailscale,
+        port: PORT,
+      })
     }
 
     // ── Token endpoint (localhost only — so user can grab it) ────────

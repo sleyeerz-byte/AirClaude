@@ -1,206 +1,305 @@
 <!doctype html>
-<html><head>
+<html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AirClaude Channel</title>
+<title>AirClaude</title>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
+  :root {
+    --bg: #0b0c0f; --panel: #14161b; --panel2: #1b1e25; --line: #262a33;
+    --text: #eceef2; --muted: #9aa1ad; --faint: #5d6470;
+    --accent: #d97757; --accent2: #f0a586; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: 'JetBrains Mono', monospace; background: #0a0a0a; color: #c0c0c0; min-height: 100vh; overflow-x: hidden; }
-  .scanline { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 999;
-    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.05) 2px, rgba(0,0,0,0.05) 4px); }
-  .container { max-width: 640px; margin: 0 auto; padding: 24px 20px; position: relative; z-index: 1; }
-  .ascii-header { text-align: center; margin-bottom: 24px; }
-  .ascii-art { color: #E87B35; font-size: 10px; line-height: 1.2; white-space: pre; display: inline-block; text-shadow: 0 0 10px rgba(232,123,53,0.5), 0 0 20px rgba(232,123,53,0.2); }
-  .tagline { color: #E87B35; font-size: 12px; margin-top: 8px; opacity: 0.8; }
-  .card { background: #111; border: 1px solid #222; border-radius: 8px; padding: 16px; margin: 12px 0; position: relative; overflow: hidden; }
-  .card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, #E87B35, transparent); opacity: 0.3; }
-  .card-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #666; }
-  .card-header .icon { color: #E87B35; }
-  .status-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #1a1a1a; font-size: 13px; }
-  .status-row:last-child { border-bottom: none; }
-  .status-label { color: #666; }
-  .status-value { color: #c0c0c0; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-  .dot-green { background: #4ade80; box-shadow: 0 0 8px rgba(74,222,128,0.5); }
-  .dot-yellow { background: #facc15; box-shadow: 0 0 8px rgba(250,204,21,0.5); }
-  .dot-red { background: #f87171; box-shadow: 0 0 8px rgba(248,113,113,0.5); }
-  .token-card { border-color: #E87B35; background: #0d0800; }
-  .token-card::before { opacity: 0.8; }
-  .token-value { font-size: 16px; color: #E87B35; letter-spacing: 3px; word-break: break-all; text-align: center; padding: 12px 0;
-    text-shadow: 0 0 8px rgba(232,123,53,0.4); cursor: pointer; }
-  .btn-row { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
-  .btn { font-family: inherit; font-size: 12px; padding: 8px 16px; border-radius: 6px; cursor: pointer; border: 1px solid #333;
-    background: #1a1a1a; color: #c0c0c0; transition: all 0.2s; display: flex; align-items: center; gap: 6px; }
-  .btn:hover { background: #222; border-color: #E87B35; color: #E87B35; }
-  .btn-primary { background: #E87B35; color: #000; border-color: #E87B35; font-weight: 700; }
-  .btn-primary:hover { background: #ff9a4d; }
-  .ip-value { font-size: 20px; color: #4ade80; text-align: center; padding: 8px 0;
-    text-shadow: 0 0 8px rgba(74,222,128,0.4); cursor: pointer; }
-  .clients-badge { display: inline-flex; align-items: center; gap: 4px; background: #1a1a1a; border: 1px solid #333;
-    border-radius: 12px; padding: 2px 10px; font-size: 11px; }
-  .msg-row { display: flex; gap: 8px; margin-top: 8px; }
-  .msg-input { flex: 1; font-family: inherit; font-size: 12px; padding: 8px 12px; border-radius: 6px; border: 1px solid #333;
-    background: #111; color: #c0c0c0; outline: none; }
-  .msg-input:focus { border-color: #E87B35; }
-  .msg-input::placeholder { color: #444; }
-  .footer { text-align: center; margin-top: 24px; font-size: 10px; color: #333; }
-  .footer a { color: #E87B35; text-decoration: none; }
-  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
-  .pulse { animation: pulse 2s infinite; }
-  @keyframes glow { 0%,100% { text-shadow: 0 0 10px rgba(232,123,53,0.5); } 50% { text-shadow: 0 0 20px rgba(232,123,53,0.8), 0 0 40px rgba(232,123,53,0.3); } }
-  .glow { animation: glow 3s infinite; }
-  .blurred { filter: blur(8px); transition: filter 0.3s; user-select: none; }
-  .blurred.revealed { filter: none; user-select: all; }
-  .reveal-btn { font-family: inherit; font-size: 11px; padding: 4px 12px; border-radius: 4px; cursor: pointer;
-    border: 1px solid #333; background: #1a1a1a; color: #888; transition: all 0.2s; margin-left: 8px; }
-  .reveal-btn:hover { border-color: #E87B35; color: #E87B35; }
+  body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: radial-gradient(1200px 600px at 50% -200px, #2a1c16 0%, var(--bg) 60%) fixed, var(--bg);
+    color: var(--text); min-height: 100vh; -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 48px 20px 64px; }
+  a { color: var(--accent2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+  code { background: var(--panel2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; color: var(--accent2); }
+
+  .hero { text-align: center; margin-bottom: 36px; }
+  .logo { width: 84px; height: 84px; margin: 0 auto 18px; display: block; }
+  h1 { font-size: 44px; font-weight: 700; letter-spacing: -1.2px; }
+  h1 span { color: var(--accent); }
+  .tag { color: var(--muted); font-size: 17px; margin-top: 6px; }
+  .pills { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 20px; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(74,222,128,.6); }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 10px rgba(251,191,36,.5); }
+  .dot.bad { background: var(--bad); }
+
+  .card { background: linear-gradient(180deg, var(--panel), #121419); border: 1px solid var(--line);
+    border-radius: 18px; padding: 24px; margin: 16px 0; }
+  .card h2 { font-size: 19px; font-weight: 650; letter-spacing: -.2px; display: flex; align-items: center; gap: 10px; }
+  .card h2 .n { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #1a0f0a;
+    font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .card .sub { color: var(--muted); font-size: 14px; margin: 4px 0 18px; }
+  .card.hl { border-color: rgba(217,119,87,.55); box-shadow: 0 0 0 1px rgba(217,119,87,.15), 0 20px 60px -30px rgba(217,119,87,.5); }
+
+  .field { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; gap: 4px 12px;
+    padding: 12px 0; border-top: 1px solid var(--line); }
+  .field:first-of-type { border-top: none; }
+  .field .k { color: var(--muted); font-size: 14px; }
+  .field .v { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 15px; overflow-wrap: anywhere; }
+  .field .note { grid-column: 2 / 4; color: var(--faint); font-size: 12.5px; }
+  .secret { filter: blur(7px); transition: filter .25s; user-select: none; }
+  .secret.show { filter: none; user-select: all; }
+  .btn { font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 9px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--panel2); color: var(--text); transition: .15s; white-space: nowrap; }
+  .btn:hover { border-color: var(--accent); color: var(--accent2); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #1a0f0a; font-weight: 650; }
+  .btn.primary:hover { background: var(--accent2); color: #1a0f0a; }
+  .row-end { display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px; flex-wrap: wrap; }
+
+  ol.steps { list-style: none; counter-reset: s; }
+  ol.steps li { counter-increment: s; position: relative; padding: 0 0 16px 40px; }
+  ol.steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 8px;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--accent2); font-size: 13px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; }
+  ol.steps li p { color: var(--muted); font-size: 14px; }
+  .status-box { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px;
+    background: var(--panel2); border: 1px solid var(--line); margin-bottom: 18px; font-size: 14px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .tip { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .tip .ic { font-size: 22px; }
+  .tip h3 { font-size: 15px; font-weight: 650; margin: 6px 0 4px; }
+  .tip p { color: var(--muted); font-size: 13.5px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td { padding: 10px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  tr:first-child td { border-top: none; }
+  td:first-child { width: 42%; padding-right: 12px; font-weight: 550; }
+  td:last-child { color: var(--muted); }
+
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ex { background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13.5px; color: var(--muted); }
+
+  details { border-top: 1px solid var(--line); padding: 12px 0; }
+  details:first-of-type { border-top: none; }
+  summary { cursor: pointer; font-weight: 550; list-style: none; display: flex; justify-content: space-between; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--faint); font-size: 18px; line-height: 1; }
+  details[open] summary::after { content: "–"; }
+  details p { color: var(--muted); font-size: 14px; margin-top: 6px; }
+
+  .inline { display: flex; gap: 8px; margin-top: 4px; }
+  input { flex: 1; font: inherit; font-size: 14px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); outline: none; min-width: 0; }
+  input:focus { border-color: var(--accent); }
+  .msg { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 18px; }
+
+  .warnbox { border-left: 3px solid var(--warn); background: rgba(251,191,36,.06); padding: 12px 14px; border-radius: 0 10px 10px 0;
+    color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .warnbox b { color: var(--text); }
+
+  footer { text-align: center; color: var(--faint); font-size: 13px; margin-top: 40px; line-height: 1.9; }
+  footer .by { color: var(--muted); font-size: 14px; }
+  @media (max-width: 560px) {
+    h1 { font-size: 36px; }
+    .field { grid-template-columns: 1fr auto; }
+    .field .k, .field .note { grid-column: 1 / 3; }
+  }
 </style>
 </head><body>
-<div class="scanline"></div>
-<div class="container">
-  <div class="ascii-header">
-    <pre class="ascii-art glow">
-██╗   ██╗ ██╗ ███████╗ ██╗  ██████╗  ███╗   ██╗
-██║   ██║ ██║ ██╔════╝ ██║ ██╔═══██╗ ████╗  ██║
-██║   ██║ ██║ ███████╗ ██║ ██║   ██║ ██╔██╗ ██║
-╚██╗ ██╔╝ ██║ ╚════██║ ██║ ██║   ██║ ██║╚██╗██║
- ╚████╔╝  ██║ ███████║ ██║ ╚██████╔╝ ██║ ╚████║
-  ╚═══╝   ╚═╝ ╚══════╝ ╚═╝  ╚═════╝  ╚═╝  ╚═══╝
+<div class="wrap">
 
- ██████╗██╗      █████╗ ██╗   ██╗██████╗ ███████╗
-██╔════╝██║     ██╔══██╗██║   ██║██╔══██╗██╔════╝
-██║     ██║     ███████║██║   ██║██║  ██║█████╗
-██║     ██║     ██╔══██║██║   ██║██║  ██║██╔══╝
-╚██████╗███████╗██║  ██║╚██████╔╝██████╔╝███████╗
- ╚═════╝╚══════╝╚═╝  ╚═╝ ╚═════╝ ╚═════╝ ╚══════╝</pre>
-    <div class="tagline">[ Let Claude see the world through your eyes ]</div>
-  </div>
-
-  <div class="card">
-    <div class="card-header"><span class="icon">▸</span> SYSTEM STATUS</div>
-    <div class="status-row"><span class="status-label">Server</span><span class="status-value"><span class="dot dot-green pulse"></span>Running</span></div>
-    <div class="status-row"><span class="status-label">Mode</span><span class="status-value">Claude Code Channel</span></div>
-    <div class="status-row"><span class="status-label">Port</span><span class="status-value" id="port">18790</span></div>
-    <div class="status-row"><span class="status-label">TTS</span><span class="status-value" id="tts-status"><span class="dot dot-yellow"></span>Checking...</span></div>
-    <div class="status-row"><span class="status-label">Clients</span><span class="status-value"><span class="clients-badge" id="clients"><span class="dot dot-yellow"></span>0 connected</span></span></div>
-  </div>
-
-  <div class="card token-card">
-    <div class="card-header"><span class="icon">▸</span> 🔐 CHANNEL TOKEN</div>
-    <div class="token-value glow blurred" id="token" onclick="copy('token')">loading...</div>
-    <div class="btn-row">
-      <button class="btn btn-primary" onclick="copy('token')" id="copy-token-btn">📋 Copy Token</button>
-      <button class="reveal-btn" onclick="toggleReveal('token',this)">👁 Reveal</button>
+  <header class="hero">
+    <svg class="logo" viewBox="0 0 84 84" aria-hidden="true">
+      <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f3f4f6"/><stop offset="1" stop-color="#c7cbd3"/></linearGradient></defs>
+      <rect x="2" y="2" width="80" height="80" rx="22" fill="#1b1e25" stroke="#2c313b"/>
+      <g fill="url(#g)">
+        <ellipse cx="30" cy="31" rx="9" ry="10"/><rect x="25.5" y="33" width="7" height="27" rx="3.5"/>
+        <ellipse cx="54" cy="31" rx="9" ry="10"/><rect x="51.5" y="33" width="7" height="27" rx="3.5"/>
+      </g>
+      <circle cx="27" cy="29" r="3" fill="#1b1e25"/><circle cx="57" cy="29" r="3" fill="#1b1e25"/>
+      <g stroke="#d97757" stroke-width="2.4" stroke-linecap="round" fill="none">
+        <path d="M14 22c-4 5-4 13 0 18"/><path d="M70 22c4 5 4 13 0 18"/>
+      </g>
+    </svg>
+    <h1>Air<span>Claude</span></h1>
+    <p class="tag">Claude Code en tus AirPods. Aprieta, habla y escucha la respuesta.</p>
+    <div class="pills">
+      <span class="pill"><span class="dot ok"></span>Servidor activo</span>
+      <span class="pill" id="clients-pill"><span class="dot warn"></span>Esperando al iPhone…</span>
+      <span class="pill" id="net-pill"><span class="dot"></span>Comprobando red…</span>
     </div>
-  </div>
+  </header>
 
-  <div class="card">
-    <div class="card-header"><span class="icon">▸</span> 📱 iOS APP CONNECTION</div>
-    <div class="status-row"><span class="status-label">Host (Mac IP)</span><span class="status-value blurred" style="color:#4ade80;cursor:pointer" id="ip" onclick="copy('ip')">detecting...</span></div>
-    <div class="status-row"><span class="status-label">Port</span><span class="status-value" id="port-display">18790</span></div>
-    <div class="status-row"><span class="status-label">WebSocket</span><span class="status-value blurred" id="ws-url" style="font-size:11px">ws://...</span></div>
-    <div class="btn-row" style="margin-top:8px">
-      <button class="btn" onclick="copy('ip')" id="copy-ip-btn">📋 Copy IP</button>
-      <button class="btn" onclick="copyAll()" id="copy-all-btn">📋 Copy All Settings</button>
-      <button class="reveal-btn" onclick="toggleRevealAll(this)">👁 Reveal All</button>
+  <section class="card hl">
+    <h2><span class="n">1</span>Conecta tu iPhone</h2>
+    <p class="sub">En la app AirClaude toca ⚙️ y escribe estos tres datos. Después pulsa <b>Conectar</b>: el punto se pondrá verde.</p>
+    <div class="field">
+      <span class="k">Servidor</span>
+      <span class="v secret" id="host">…</span>
+      <button class="btn" onclick="copy('host',this)">Copiar</button>
+      <span class="note" id="host-note"></span>
     </div>
-  </div>
-
-  <div class="card">
-    <div class="card-header"><span class="icon">▸</span> 💬 SEND TO PHONE VIA iMESSAGE</div>
-    <div style="font-size:11px;color:#666;margin-bottom:8px;">Send connection details or a custom message to your iPhone via iMessage. No SIM required on Mac — uses your Apple ID.</div>
-    <div class="msg-row">
-      <input class="msg-input" id="sms-phone" placeholder="Phone number or Apple ID email..." style="max-width:200px" value="">
-      <button class="btn btn-primary" onclick="sendQuickSetup()" id="sms-quick-btn">Send Setup Info</button>
+    <div class="field">
+      <span class="k">Puerto</span>
+      <span class="v" id="port">…</span>
+      <button class="btn" onclick="copy('port',this)">Copiar</button>
     </div>
-    <div class="msg-row" style="margin-top:6px">
-      <input class="msg-input" id="sms-custom" placeholder="Or type a custom message..." onkeydown="if(event.key==='Enter')sendCustomSMS()">
-      <button class="btn" onclick="sendCustomSMS()" id="sms-send-btn">Send ▸</button>
+    <div class="field">
+      <span class="k">Token</span>
+      <span class="v secret" id="token">••••••••••••••••</span>
+      <button class="btn primary" onclick="copy('token',this)">Copiar</button>
+      <span class="note">Es la llave de tu Claude. No la compartas ni la publiques.</span>
     </div>
-    <div id="sms-status" style="font-size:11px;color:#666;margin-top:6px;min-height:16px;"></div>
-    <div style="font-size:9px;color:#333;margin-top:8px;">Requires macOS Messages app with iMessage enabled. Works Mac → iPhone/iPad/Mac only (Apple devices).</div>
-  </div>
-
-  <div class="card">
-    <div class="card-header"><span class="icon">▸</span> 🎙 ELEVENLABS TTS</div>
-    <div class="msg-row">
-      <input class="msg-input" id="eleven-key" type="password" placeholder="Paste your ElevenLabs API key...">
-      <button class="btn" onclick="saveElevenKey()">Save & Apply</button>
+    <div class="row-end">
+      <button class="btn" onclick="reveal(this)">👁 Mostrar</button>
+      <button class="btn primary" onclick="copyAll(this)">📋 Copiar los tres</button>
     </div>
-    <div id="eleven-status" style="font-size:11px;color:#666;margin-top:6px;min-height:16px;">Checking...</div>
-    <div style="font-size:10px;color:#444;margin-top:8px;">Get a free key at <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" style="color:#E87B35">elevenlabs.io</a> — enables natural voice responses. Without it, Apple's built-in TTS is used.</div>
-  </div>
+  </section>
 
-  <!-- Help / Quick Reference -->
-  <div class="card" style="border-color:#222;">
-    <div class="card-header"><span class="icon">▸</span> 📖 QUICK REFERENCE</div>
-    <div style="font-size:11px;line-height:1.8;color:#888;">
-      <div style="margin-bottom:8px;color:#c0c0c0;font-size:12px;">Getting Started</div>
-      <div>1. Copy the <span style="color:#E87B35">Token</span> and <span style="color:#4ade80">Host IP</span> above</div>
-      <div>2. Open AirClaude on your iPhone → <span style="color:#c0c0c0">Settings</span></div>
-      <div>3. Enter Host, Port (<span style="color:#c0c0c0">18790</span>), and Channel Token</div>
-      <div>4. Tap <span style="color:#c0c0c0">Connect</span> → green status = ready</div>
-      <div>5. Press the AirPods stem twice and speak</div>
+  <section class="card">
+    <h2><span class="n">2</span>Úsalo fuera de casa, con datos móviles</h2>
+    <p class="sub">Sin nada extra, AirClaude solo funciona en la misma wifi que el Mac. Con <b>Tailscale</b> (gratis), el iPhone llega a tu Mac desde cualquier sitio: 4G, 5G, otra wifi o el extranjero. La conexión va cifrada y no tienes que tocar el router.</p>
+    <div class="status-box" id="ts-box"><span class="dot"></span><span>Comprobando Tailscale…</span></div>
+    <ol class="steps">
+      <li><b>Instala Tailscale en el Mac</b>
+        <p>En la Terminal: <code>brew install --cask tailscale-app</code>. Ábrelo desde la barra de menús e inicia sesión.</p></li>
+      <li><b>Instala Tailscale en el iPhone</b>
+        <p>Desde la App Store. Inicia sesión <b>con la misma cuenta</b> que en el Mac y acepta añadir la VPN.</p></li>
+      <li><b>Usa el nombre de Tailscale como servidor</b>
+        <p>Recarga esta página: arriba aparecerá un servidor del tipo <code>mi-mac.tu-red.ts.net</code>. Sirve con wifi y con datos, así que no tendrás que cambiarlo nunca.</p></li>
+      <li><b>Que se reconecte solo</b>
+        <p>En la app Tailscale del iPhone, activa <b>VPN On Demand</b>. Así vuelve sola al cambiar de red o al activar los datos.</p></li>
+      <li><b>Mac despierto</b>
+        <p>Deja el Mac enchufado y con <code>./start.sh</code> abierto: ese script impide que se duerma. Con la tapa cerrada solo sigue despierto si está enchufado a la corriente y a una pantalla externa; si no, déjala abierta con el brillo al mínimo.</p></li>
+    </ol>
+    <div class="warnbox"><b>¿Apagas los datos para ahorrar?</b> No pasa nada. Si preguntas sin red, AirClaude guarda la pregunta y la envía sola en cuanto vuelven los datos (durante 15 minutos como máximo). Al volver la red, se reconecta en uno o dos segundos.</div>
+  </section>
 
-      <div style="margin:12px 0 8px;color:#c0c0c0;font-size:12px;">Useful Commands</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
-        <span style="color:#666;">Start channel:</span><code style="background:#1a1a1a;padding:1px 6px;border-radius:3px;font-size:10px;color:#E87B35;">claude --dangerously-load-development-channels "server:airclaude"</code>
-        <span style="color:#666;">Auto-approve replies:</span><code style="background:#1a1a1a;padding:1px 6px;border-radius:3px;font-size:10px;color:#E87B35;">--allowedTools "mcp__airclaude__*"</code>
-        <span style="color:#666;">Hands-free mode:</span><code style="background:#1a1a1a;padding:1px 6px;border-radius:3px;font-size:10px;color:#E87B35;">-p bypassPermissions</code>
-        <span style="color:#666;">Health check:</span><code style="background:#1a1a1a;padding:1px 6px;border-radius:3px;font-size:10px;color:#E87B35;">curl localhost:18790/health</code>
-      </div>
-
-      <div style="margin:12px 0 8px;color:#c0c0c0;font-size:12px;">Troubleshooting</div>
-      <div><span style="color:#E87B35;">App won't connect?</span> Make sure phone and Mac are on the same WiFi network</div>
-      <div><span style="color:#E87B35;">401 errors?</span> Token in app must match the one shown above</div>
-      <div><span style="color:#E87B35;">No voice response?</span> Add your ElevenLabs key above, or check volume</div>
-      <div><span style="color:#E87B35;">Port in use?</span> <code style="background:#1a1a1a;padding:1px 6px;border-radius:3px;font-size:10px;color:#E87B35;">lsof -ti:18790 | xargs kill -9</code></div>
+  <section class="card">
+    <h2><span class="n">3</span>Cómo se usa</h2>
+    <p class="sub">Abre la app una vez con los AirPods puestos. Después puede quedarse en segundo plano, con el iPhone bloqueado en el bolsillo.</p>
+    <table>
+      <tr><td>2 apretones en la patilla</td><td>Pitido agudo: <b>te escucha</b>. Habla con normalidad.</td></tr>
+      <tr><td>Te callas un momento</td><td>Pitido grave: <b>enviado</b>. Claude piensa y te responde al oído.</td></tr>
+      <tr><td>2 apretones mientras hablas</td><td>Lo envía ya, sin esperar al silencio.</td></tr>
+      <tr><td>2 apretones mientras responde</td><td>Corta la respuesta.</td></tr>
+      <tr><td>Mantener la patilla</td><td>Siri, como siempre.</td></tr>
+    </table>
+    <p class="sub" style="margin:18px 0 10px">Ideas para empezar:</p>
+    <div class="examples">
+      <span class="ex">«¿Qué tengo pendiente hoy?»</span>
+      <span class="ex">«Resúmeme los correos nuevos»</span>
+      <span class="ex">«Apunta esta idea en mis notas»</span>
+      <span class="ex">«¿Cómo se dice "la cuenta, por favor" en italiano?»</span>
+      <span class="ex">«¿Terminó lo que dejé haciendo en el Mac?»</span>
     </div>
-  </div>
+  </section>
 
-  <div class="footer">
-    <a href="https://github.com/mrdulasolutions/visionclaude">github.com/mrdulasolutions/visionclaude</a> · <a href="https://github.com/mrdulasolutions/visionclaude/issues">Report Issue</a><br>
-    Built by <a href="https://github.com/mrdulasolutions">@mrdulasolutions</a><br>
-    <span style="color:#222;font-size:9px;">Not affiliated with Anthropic, Meta, or ElevenLabs</span>
-  </div>
+  <section class="card">
+    <h2><span class="n">4</span>Recomendaciones</h2>
+    <p class="sub">Para que vaya fluido y te dure la batería.</p>
+    <div class="grid">
+      <div class="tip"><div class="ic">🎯</div><h3>Pregunta corto y concreto</h3><p>Una cosa por pregunta. Las respuestas son breves porque se leen en voz alta; si quieres más, di «explícamelo con detalle».</p></div>
+      <div class="tip"><div class="ic">🎵</div><h3>Pausa la música</h3><p>Si otra app está sonando, iOS le manda los gestos a esa app. Pausa la música o usa el botón grande de AirClaude.</p></div>
+      <div class="tip"><div class="ic">🔋</div><h3>Modo gesto = menos batería</h3><p>Entre preguntas el micrófono está apagado y no ves el punto naranja. El modo «Diciendo Claude» escucha todo el rato y gasta más.</p></div>
+      <div class="tip"><div class="ic">🗣</div><h3>Voz más natural</h3><p>iPhone → Ajustes → Accesibilidad → Contenido leído → Voces → Español: descarga una voz «Mejorada» o «Premium». O añade ElevenLabs abajo.</p></div>
+      <div class="tip"><div class="ic">💻</div><h3>Mac enchufado</h3><p>El trabajo lo hace el Mac: déjalo con corriente, con internet y con <code>./start.sh</code> abierto en la Terminal.</p></div>
+      <div class="tip"><div class="ic">🔐</div><h3>Cuidado con los permisos</h3><p>Para acciones delicadas, Claude pide permiso en el Mac. Si lo usas con el iPhone en el bolsillo, no le des permisos amplios que no revisarías.</p></div>
+      <div class="tip"><div class="ic">🌍</div><h3>De viaje</h3><p>Va bien con roaming y redes lentas: solo envía texto, muy pocos datos por pregunta. El reconocimiento de voz se hace en el propio iPhone.</p></div>
+      <div class="tip"><div class="ic">⏳</div><h3>Caduca a los 7 días</h3><p>Con un Apple ID gratuito hay que renovar la app: conecta el iPhone al Mac y pulsa ▶ en Xcode. Hazlo antes de un viaje.</p></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">5</span>Voz premium <span style="color:var(--faint);font-weight:500;font-size:14px">(opcional)</span></h2>
+    <p class="sub">Con una clave de <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">ElevenLabs</a>, Claude te responde con una voz muy natural. Sin clave se usa la voz del iPhone, que funciona incluso sin red.</p>
+    <div class="inline">
+      <input id="eleven-key" type="password" placeholder="Pega tu clave de ElevenLabs" autocomplete="off">
+      <button class="btn primary" onclick="saveElevenKey()">Guardar</button>
+    </div>
+    <div class="msg" id="eleven-status">Comprobando…</div>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">?</span>Si algo falla</h2>
+    <details><summary>El punto de la app se queda amarillo</summary>
+      <p>Comprueba que <code>./start.sh</code> sigue abierto en el Mac, que el servidor y el token coinciden con los de esta página, y que el iPhone está en la misma wifi o tiene Tailscale activo.</p></details>
+    <details><summary>Dice «unauthorized»</summary>
+      <p>El token no coincide: cópialo otra vez desde esta página. Si quieres uno nuevo, borra <code>~/.claude/channels/airclaude/.channel-token</code> y reinicia <code>./start.sh</code>.</p></details>
+    <details><summary>El gesto no hace nada</summary>
+      <p>En la app, mira Ajustes → «Último gesto detectado». Si no cambia al apretar, pausa la música de otras apps y abre AirClaude una vez para que recupere los gestos.</p></details>
+    <details><summary>Claude contesta en la terminal pero no en el iPhone</summary>
+      <p>Arranca siempre con <code>./start.sh</code> desde la carpeta de AirClaude: carga el canal y el permiso para responder.</p></details>
+    <details><summary>En casa funciona, con datos no</summary>
+      <p>Estás usando el nombre <code>.local</code>, que solo existe en tu wifi. Instala Tailscale (paso 2) y usa el nombre <code>.ts.net</code>.</p></details>
+    <details><summary>«Puerto en uso» al arrancar</summary>
+      <p>Ya hay otro AirClaude abierto. Cierra la otra ventana de la Terminal o arranca en otro puerto con <code>AIRCLAUDE_PORT=18791 ./start.sh</code>.</p></details>
+  </section>
+
+  <footer>
+    <div class="by">AirClaude · por <a href="https://github.com/sleyeerz-byte" target="_blank" rel="noopener">@sleyeerz-byte</a></div>
+    <div><a href="https://github.com/sleyeerz-byte/AirClaude" target="_blank" rel="noopener">Código y guía en GitHub</a> · Basado en <a href="https://github.com/mrdulasolutions/visionclaude" target="_blank" rel="noopener">VisionClaude</a> (MIT)</div>
+    <div>Proyecto independiente, sin relación con Anthropic ni con Apple.</div>
+  </footer>
 </div>
 
 <script>
-var TOKEN='';
-fetch('/token').then(r=>r.json()).then(d=>{TOKEN=d.token;document.getElementById('token').textContent=d.token}).catch(()=>{document.getElementById('token').textContent='Open from localhost to see token'});
-fetch('/local-ip').then(r=>r.json()).then(d=>{var ip=d.preferred||'unknown';document.getElementById('ip').textContent=ip;document.getElementById('ws-url').textContent='ws://'+ip+':'+document.getElementById('port').textContent+'/ws'}).catch(()=>{document.getElementById('ip').textContent='Run: ifconfig | grep inet'});
-fetch('/health').then(r=>r.json()).then(d=>{document.getElementById('tts-status').innerHTML=d.tts?'<span class="dot dot-green"></span>ElevenLabs':'<span class="dot dot-yellow"></span>Apple (add key below)';document.getElementById('clients').innerHTML='<span class="dot '+(d.clients>0?'dot-green':'dot-yellow')+'"></span>'+d.clients+' connected';document.getElementById('eleven-status').textContent=d.tts?'Key configured ✅':'No key set — using Apple TTS'}).catch(()=>{});
-setInterval(()=>{fetch('/health').then(r=>r.json()).then(d=>{document.getElementById('clients').innerHTML='<span class="dot '+(d.clients>0?'dot-green':'dot-yellow')+'"></span>'+d.clients+' connected'}).catch(()=>{})},3000);
+var TOKEN = '';
+function $(id) { return document.getElementById(id); }
+$('port').textContent = location.port || '18790';
 
-function copy(id){var t=document.getElementById(id).textContent;navigator.clipboard.writeText(t).then(()=>{var btn=document.getElementById('copy-'+id+'-btn');if(btn){var o=btn.textContent;btn.textContent='✅ Copied!';setTimeout(()=>btn.textContent=o,2000)}})}
-function toggleReveal(id,btn){var el=document.getElementById(id);el.classList.toggle('revealed');btn.textContent=el.classList.contains('revealed')?'🙈 Hide':'👁 Reveal'}
-function toggleRevealAll(btn){var els=document.querySelectorAll('#ip,#ws-url');var show=!els[0].classList.contains('revealed');els.forEach(el=>{show?el.classList.add('revealed'):el.classList.remove('revealed')});btn.textContent=show?'🙈 Hide All':'👁 Reveal All'}
-function copyAll(){var token=document.getElementById('token').textContent;var ip=document.getElementById('ip').textContent;var port=document.getElementById('port').textContent;navigator.clipboard.writeText('Host: '+ip+'\nPort: '+port+'\nToken: '+token).then(()=>{var b=document.getElementById('copy-all-btn');b.textContent='✅ Copied!';setTimeout(()=>b.textContent='📋 Copy All Settings',2000)})}
+fetch('/token').then(function (r) { return r.json(); }).then(function (d) {
+  if (d.token) { TOKEN = d.token; $('token').textContent = d.token; }
+  else { $('token').textContent = 'Abre esta página en el Mac (localhost)'; $('token').classList.add('show'); }
+}).catch(function () {});
 
+fetch('/local-ip').then(function (r) { return r.json(); }).then(function (d) {
+  if (d.port) $('port').textContent = d.port;
+  if (d.tailscale) {
+    $('host').textContent = d.tailscale;
+    $('host-note').textContent = 'Nombre de Tailscale: funciona con wifi y con datos móviles.';
+    $('ts-box').innerHTML = '<span class="dot ok"></span><span>Tailscale está activo en este Mac. Solo falta instalarlo en el iPhone (pasos 2 y 4).</span>';
+    $('net-pill').innerHTML = '<span class="dot ok"></span>Wifi y datos móviles';
+  } else {
+    $('host').textContent = d.lan || d.preferred || 'desconocido';
+    $('host-note').textContent = 'Solo funciona en la misma wifi. Para datos móviles, mira el paso 2.';
+    $('ts-box').innerHTML = '<span class="dot warn"></span><span>Tailscale no está instalado en este Mac, o no ha iniciado sesión.</span>';
+    $('net-pill').innerHTML = '<span class="dot warn"></span>Solo en esta wifi';
+  }
+}).catch(function () { $('host').textContent = 'desconocido'; });
 
-function sendSMS(phone,message,statusEl){
-  var s=document.getElementById(statusEl);
-  s.textContent='Sending via iMessage...';s.style.color='#E87B35';
-  fetch('/send-sms',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify({phone:phone,message:message})})
-  .then(r=>r.json()).then(d=>{if(d.ok){s.textContent='✅ Sent via iMessage!';s.style.color='#4ade80'}else{s.textContent='❌ '+(d.error||'Failed');s.style.color='#f87171'}})
-  .catch(e=>{s.textContent='❌ '+e.message;s.style.color='#f87171'});
-  setTimeout(()=>{s.textContent=''},5000)
+function health() {
+  fetch('/health').then(function (r) { return r.json(); }).then(function (d) {
+    var n = d.clients || 0;
+    $('clients-pill').innerHTML = n > 0
+      ? '<span class="dot ok"></span>' + (n === 1 ? 'iPhone conectado' : n + ' dispositivos conectados')
+      : '<span class="dot warn"></span>Esperando al iPhone…';
+    $('eleven-status').textContent = d.tts ? '✅ Clave guardada: respuestas con voz de ElevenLabs.' : 'Sin clave: se usa la voz del iPhone.';
+  }).catch(function () {
+    $('clients-pill').innerHTML = '<span class="dot bad"></span>Servidor detenido';
+  });
 }
-function sendQuickSetup(){
-  var phone=document.getElementById('sms-phone').value.trim();
-  if(!phone){document.getElementById('sms-status').textContent='Enter a phone number';document.getElementById('sms-status').style.color='#f87171';return}
-  var ip=document.getElementById('ip').textContent;
-  var port=document.getElementById('port').textContent;
-  var msg='AirClaude Setup\n\nHost: '+ip+'\nPort: '+port+'\nToken: '+TOKEN+'\n\nEnter these in the AirClaude app → Settings → Connect';
-  sendSMS(phone,msg,'sms-status')
+health(); setInterval(health, 3000);
+
+function flash(btn, txt) { var o = btn.textContent; btn.textContent = txt; setTimeout(function () { btn.textContent = o; }, 1800); }
+function copy(id, btn) { navigator.clipboard.writeText($(id).textContent).then(function () { flash(btn, '✓ Copiado'); }); }
+function copyAll(btn) {
+  var t = 'AirClaude\nServidor: ' + $('host').textContent + '\nPuerto: ' + $('port').textContent + '\nToken: ' + $('token').textContent;
+  navigator.clipboard.writeText(t).then(function () { flash(btn, '✓ Copiado'); });
 }
-function sendCustomSMS(){
-  var phone=document.getElementById('sms-phone').value.trim();
-  var msg=document.getElementById('sms-custom').value.trim();
-  if(!phone){document.getElementById('sms-status').textContent='Enter a phone number';document.getElementById('sms-status').style.color='#f87171';return}
-  if(!msg){document.getElementById('sms-status').textContent='Enter a message';document.getElementById('sms-status').style.color='#f87171';return}
-  sendSMS(phone,msg,'sms-status');document.getElementById('sms-custom').value=''
+function reveal(btn) {
+  var els = document.querySelectorAll('.secret');
+  var show = !els[0].classList.contains('show');
+  els.forEach(function (e) { e.classList.toggle('show', show); });
+  btn.textContent = show ? '🙈 Ocultar' : '👁 Mostrar';
 }
-function saveElevenKey(){var key=document.getElementById('eleven-key').value.trim();var status=document.getElementById('eleven-status');if(!key){status.textContent='Enter a key first';status.style.color='#f87171';return}fetch('/config/tts',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify({key:key})}).then(r=>r.json()).then(d=>{if(d.ok){status.textContent='✅ Key saved & applied! TTS is now active.';status.style.color='#4ade80';document.getElementById('tts-status').innerHTML='<span class="dot dot-green"></span>ElevenLabs';document.getElementById('eleven-key').value=''}else{status.textContent='❌ '+(d.error||'Failed');status.style.color='#f87171'}}).catch(e=>{status.textContent='❌ '+e.message;status.style.color='#f87171'})}
+function saveElevenKey() {
+  var key = $('eleven-key').value.trim(), s = $('eleven-status');
+  if (!key) { s.textContent = 'Pega primero la clave.'; s.style.color = 'var(--bad)'; return; }
+  fetch('/config/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN }, body: JSON.stringify({ key: key }) })
+    .then(function (r) { return r.json(); }).then(function (d) {
+      if (d.ok) { s.textContent = '✅ Guardada y activa.'; s.style.color = 'var(--ok)'; $('eleven-key').value = ''; }
+      else { s.textContent = '❌ ' + (d.error || 'No se pudo guardar'); s.style.color = 'var(--bad)'; }
+    }).catch(function (e) { s.textContent = '❌ ' + e.message; s.style.color = 'var(--bad)'; });
+}
 </script>
 </body></html>

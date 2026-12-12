@@ -72,6 +72,8 @@ La primera vez Claude Code te pide confirmar que quieres cargar el canal de desa
 
 ### 4. Conecta la app
 
+> 💡 Con `./start.sh` abierto, entra en **http://localhost:18790** desde el Mac. Es el panel de AirClaude: muestra los tres datos con botones para copiarlos, si el iPhone está conectado, si Tailscale está activo, y las recomendaciones de uso.
+
 En la app pulsa ⚙️, escribe **Servidor**, **Puerto** y **Token**, y pulsa **Conectar**. El punto debe ponerse verde.
 
 Ahora aprieta dos veces la patilla de los AirPods, oirás el pitido agudo, y di por ejemplo: *«¿qué tengo pendiente hoy?»*.
