@@ -39,7 +39,7 @@ AirPods ──► iPhone (AirClaude app) ──► Mac: AirClaude channel ──
 ### 1. Download and prepare your Mac
 
 ```bash
-git clone https://github.com/TU_USUARIO/AirClaude.git
+git clone https://github.com/sleyeerz-byte/AirClaude.git
 cd AirClaude
 ./setup.sh
 ```
