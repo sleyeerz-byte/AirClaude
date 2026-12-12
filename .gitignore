@@ -1,0 +1,13 @@
+# Generado por setup.sh (rutas y datos de tu Mac)
+.mcp.json
+ios/Local.xcconfig
+ios/AirClaude.xcodeproj/
+
+node_modules/
+.env
+*.env.local
+.DS_Store
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate

@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__airclaude__reply",
+      "mcp__airclaude__edit_message"
+    ]
+  }
+}

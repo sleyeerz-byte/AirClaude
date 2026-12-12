@@ -1,0 +1,5 @@
+// Copia este archivo como Local.xcconfig (setup.sh lo hace por ti).
+// Team ID: Xcode → Settings → Accounts → tu Apple ID → Team (10 letras/números).
+AIRCLAUDE_TEAM_ID = XXXXXXXXXX
+// Debe ser único: cambia "tunombre" por algo tuyo.
+AIRCLAUDE_BUNDLE_ID = com.tunombre.airclaude
