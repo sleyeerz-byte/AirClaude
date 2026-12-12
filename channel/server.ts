@@ -157,7 +157,7 @@ const mcp = new Server(
       '',
       'Reply ONLY through the reply tool — your transcript output never reaches the iPhone.',
       'Every reply is read aloud: keep it short (1-3 sentences), no markdown, no lists, no URLs, no emojis.',
-      'ALWAYS reply in Spanish unless the user speaks another language.',
+      'Reply in the language the message asks for (English by default, Spanish if the [Desde AirPods] prefix is used), or in the language the user is speaking.',
       `The iOS app connects via WebSocket at ws://localhost:${PORT}/ws.`,
     ].join('\n'),
   },

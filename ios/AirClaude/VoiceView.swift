@@ -9,7 +9,7 @@ struct AirClaudeApp: App {
     }
 }
 
-private let orange = Color(red: 232/255, green: 123/255, blue: 53/255)
+private let orange = Color(red: 217/255, green: 119/255, blue: 87/255)
 
 struct VoiceView: View {
     @StateObject private var vm = VoiceViewModel()
@@ -36,7 +36,7 @@ struct VoiceView: View {
         .padding(.horizontal)
         .background(Color.black.ignoresSafeArea())
         .sheet(isPresented: $showSettings) {
-            VoiceSettingsView(config: $vm.config, gestures: vm.gestures,
+            VoiceSettingsView(config: $vm.config, language: $vm.language, gestures: vm.gestures,
                               isConnected: vm.isConnected, onConnect: vm.connect)
         }
         .task { vm.connect() }
@@ -58,8 +58,8 @@ struct VoiceView: View {
     }
 
     private var statusText: String {
-        if !vm.networkAvailable { return "Sin red" }
-        return vm.isConnected ? vm.state.rawValue : "Conectando…"
+        if !vm.networkAvailable { return L("No network", "Sin red") }
+        return vm.isConnected ? vm.state.label : L("Connecting…", "Conectando…")
     }
 
     private var statusColor: Color {
@@ -106,20 +106,22 @@ struct VoiceView: View {
     private var hint: String {
         if vm.config.gestureActivation {
             let g = GestureManager.Gesture(rawValue: vm.config.gestureTrigger) ?? .next
-            let airpods: String
+            let press: String
             switch g {
-            case .next: airpods = "aprieta 2 veces la patilla"
-            case .previous: airpods = "aprieta 3 veces la patilla"
-            case .playPause: airpods = "aprieta 1 vez la patilla"
+            case .next: press = L("press the AirPods stem twice", "aprieta 2 veces la patilla de los AirPods")
+            case .previous: press = L("press the AirPods stem three times", "aprieta 3 veces la patilla de los AirPods")
+            case .playPause: press = L("press the AirPods stem once", "aprieta 1 vez la patilla de los AirPods")
             }
-            return "Para hablar \(airpods) de los AirPods (o toca el botón).\nOtra vez para enviar, o cállate y se envía solo."
+            return L("To talk, \(press) (or tap the button).\nDo it again to send, or just stop talking.",
+                     "Para hablar, \(press) (o toca el botón).\nOtra vez para enviar, o cállate y se envía solo.")
         }
-        return "Di «Claude» y tu pregunta."
+        return L("Say “Claude” followed by your question.", "Di «Claude» y tu pregunta.")
     }
 }
 
 struct VoiceSettingsView: View {
     @Binding var config: ClaudeConfig
+    @Binding var language: AppLanguage
     @ObservedObject var gestures: GestureManager
     let isConnected: Bool
     let onConnect: () -> Void
@@ -129,59 +131,72 @@ struct VoiceSettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Servidor (nombre .ts.net o .local)", text: $config.gatewayHost)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Puerto", value: $config.gatewayPort, format: .number.grouping(.never))
-                        .keyboardType(.numberPad)
-                    SecureField("Token del canal", text: $config.channelToken)
-                    Button(isConnected ? "Conectado ✓ — reconectar" : "Conectar") { onConnect() }
-                        .tint(orange)
-                } header: { Text("Mac con Claude") } footer: {
-                    Text("Los datos que muestra el Mac al ejecutar ./start.sh. Con Tailscale usa el nombre .ts.net del Mac para que funcione también con datos móviles.")
+                    Picker(L("Language", "Idioma"), selection: $language) {
+                        ForEach(AppLanguage.allCases) { Text($0.name).tag($0) }
+                    }
+                } footer: {
+                    Text(L("Used for speech recognition, the voice, and Claude's replies.",
+                           "Se usa para reconocer tu voz, para la voz que lee y para las respuestas de Claude."))
                 }
 
                 Section {
-                    Picker("Cómo activar", selection: $config.gestureActivation) {
-                        Text("Gesto en los AirPods").tag(true)
-                        Text("Diciendo «Claude»").tag(false)
+                    TextField(L("Server (.ts.net or .local name)", "Servidor (nombre .ts.net o .local)"), text: $config.gatewayHost)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField(L("Port", "Puerto"), value: $config.gatewayPort, format: .number.grouping(.never))
+                        .keyboardType(.numberPad)
+                    SecureField(L("Channel token", "Token del canal"), text: $config.channelToken)
+                    Button(isConnected ? L("Connected ✓ — reconnect", "Conectado ✓ — reconectar") : L("Connect", "Conectar")) { onConnect() }
+                        .tint(orange)
+                } header: { Text(L("Mac running Claude", "Mac con Claude")) } footer: {
+                    Text(L("Use the values shown on your Mac by ./start.sh (or at http://localhost:18790). With Tailscale, use the Mac's .ts.net name so it also works on mobile data.",
+                           "Usa los datos que muestra el Mac con ./start.sh (o en http://localhost:18790). Con Tailscale usa el nombre .ts.net del Mac para que funcione también con datos móviles."))
+                }
+
+                Section {
+                    Picker(L("Activation", "Cómo activar"), selection: $config.gestureActivation) {
+                        Text(L("AirPods gesture", "Gesto en los AirPods")).tag(true)
+                        Text(L("Saying “Claude”", "Diciendo «Claude»")).tag(false)
                     }
                     if config.gestureActivation {
-                        Picker("Gesto", selection: $config.gestureTrigger) {
-                            Text("Doble apretón (siguiente)").tag("next")
-                            Text("Triple apretón (anterior)").tag("previous")
-                            Text("Un apretón (play/pausa)").tag("playPause")
+                        Picker(L("Gesture", "Gesto"), selection: $config.gestureTrigger) {
+                            Text(L("Double press (next)", "Doble apretón (siguiente)")).tag("next")
+                            Text(L("Triple press (previous)", "Triple apretón (anterior)")).tag("previous")
+                            Text(L("Single press (play/pause)", "Un apretón (play/pausa)")).tag("playPause")
                         }
                         HStack {
-                            Text("Último gesto detectado")
+                            Text(L("Last gesture detected", "Último gesto detectado"))
                             Spacer()
                             Text(gestures.lastGesture).foregroundStyle(orange)
                         }
                     }
-                } header: { Text("Activación") } footer: {
+                } header: { Text(L("Activation", "Activación")) } footer: {
                     Text(config.gestureActivation
-                         ? "Pitido agudo: escuchando. Pitido grave: enviado. Entre preguntas el micrófono está apagado (sin punto naranja). Si suena música de otra app, los gestos van a esa app hasta que la pares."
-                         : "El micrófono queda siempre abierto esperando «Claude» (punto naranja, más batería).")
+                         ? L("High beep: listening. Low beep: sent. Between questions the mic is off (no orange dot). If another app is playing music, gestures go to that app until you pause it.",
+                             "Pitido agudo: escuchando. Pitido grave: enviado. Entre preguntas el micrófono está apagado (sin punto naranja). Si suena música de otra app, los gestos van a esa app hasta que la pares.")
+                         : L("The mic stays open waiting for “Claude” (orange dot, more battery).",
+                             "El micrófono queda siempre abierto esperando «Claude» (punto naranja, más batería)."))
                 }
 
                 Section {
                     HStack {
-                        Text("Pausa para enviar")
+                        Text(L("Pause before sending", "Pausa para enviar"))
                         Spacer()
                         Text(String(format: "%.1f s", config.speechPauseThreshold))
                             .foregroundStyle(.secondary)
                     }
                     Slider(value: $config.speechPauseThreshold, in: 0.8...3.0, step: 0.1)
                         .tint(orange)
-                } header: { Text("Voz") } footer: {
-                    Text("Cuánto silencio espera antes de enviar lo que dijiste. Para la voz premium en español: Ajustes del iPhone → Accesibilidad → Contenido leído → Voces → Español.")
+                } header: { Text(L("Voice", "Voz")) } footer: {
+                    Text(L("How much silence to wait before sending what you said. For a better voice: iPhone Settings → Accessibility → Spoken Content → Voices, and download an Enhanced or Premium voice.",
+                           "Cuánto silencio espera antes de enviar lo que dijiste. Para una voz mejor: Ajustes del iPhone → Accesibilidad → Contenido leído → Voces → Español, y descarga una voz Mejorada o Premium."))
                 }
             }
-            .navigationTitle("Ajustes")
+            .navigationTitle(L("Settings", "Ajustes"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Listo") { dismiss() }.tint(orange)
+                    Button(L("Done", "Listo")) { dismiss() }.tint(orange)
                 }
             }
         }

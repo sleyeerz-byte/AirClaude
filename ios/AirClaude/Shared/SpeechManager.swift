@@ -129,13 +129,15 @@ class SpeechManager: NSObject, ObservableObject {
     @Published var isSpeaking: Bool = false
 
     // STT
-    // Spanish: use the phone's Spanish variant (es-CL, es-MX…) if set, else es-ES
-    static let spanishCode: String = {
-        let preferred = Locale.preferredLanguages.first ?? ""
-        return preferred.hasPrefix("es") ? preferred : "es-ES"
-    }()
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: SpeechManager.spanishCode))
-        ?? SFSpeechRecognizer(locale: Locale(identifier: "es-ES"))
+    // Language comes from AppLanguage (English by default)
+    static var languageCode: String { AppLanguage.current.speechCode }
+    private var speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: SpeechManager.languageCode))
+
+    /// Call after changing AppLanguage.current
+    func reloadLanguage() {
+        if isListening { stopListening() }
+        speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: SpeechManager.languageCode))
+    }
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private let audioEngine = AVAudioEngine()
@@ -224,7 +226,7 @@ class SpeechManager: NSObject, ObservableObject {
         // Guard against zero-channel format (happens during route transitions)
         guard recordingFormat.channelCount > 0, recordingFormat.sampleRate > 0 else {
             throw NSError(domain: "SpeechManager", code: -1,
-                         userInfo: [NSLocalizedDescriptionKey: "El micrófono no está listo, inténtalo de nuevo"])
+                         userInfo: [NSLocalizedDescriptionKey: L("The microphone isn't ready, try again", "El micrófono no está listo, inténtalo de nuevo")])
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: recordingFormat) { [weak self] buffer, _ in
@@ -360,15 +362,16 @@ class SpeechManager: NSObject, ObservableObject {
 
     private func speakWithApple(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: SpeechManager.spanishCode)
-            ?? AVSpeechSynthesisVoice(language: "es-ES")
+        let lang = AppLanguage.current
+        utterance.voice = AVSpeechSynthesisVoice(language: SpeechManager.languageCode)
+            ?? AVSpeechSynthesisVoice(language: lang == .en ? "en-US" : "es-ES")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
         let voices = AVSpeechSynthesisVoice.speechVoices()
         if let premiumVoice = voices.first(where: {
-            $0.language == SpeechManager.spanishCode && $0.quality != .default
+            $0.language == SpeechManager.languageCode && $0.quality != .default
         }) ?? voices.first(where: {
-            $0.language.hasPrefix("es") && $0.quality != .default
+            $0.language.hasPrefix(lang.rawValue) && $0.quality != .default
         }) {
             utterance.voice = premiumVoice
         }

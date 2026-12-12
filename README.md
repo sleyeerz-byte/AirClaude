@@ -1,40 +1,42 @@
 # 🎧 AirClaude
 
-**Habla con Claude Code desde tus AirPods.** Aprietas dos veces la patilla, hablas, y Claude (que corre en tu Mac, con acceso a tus archivos, tu navegador y tus herramientas) te responde al oído. Funciona con el iPhone bloqueado y en el bolsillo, por wifi o por datos móviles.
+**English** · [Español](README.es.md)
 
-Es una versión solo de voz de [VisionClaude](https://github.com/mrdulasolutions/visionclaude): no usa cámara ni gafas, solo micrófono y voz.
+**Talk to Claude Code from your AirPods.** Press the stem twice, speak, and Claude (running on your Mac, with access to your files, browser and tools) answers in your ear. Works with your iPhone locked in your pocket, on Wi-Fi or mobile data.
+
+It's a voice-only version of [VisionClaude](https://github.com/mrdulasolutions/visionclaude): no camera or glasses, just microphone and voice.
 
 ```
-AirPods ──► iPhone (app AirClaude) ──► Mac: canal AirClaude ──► Claude Code
-   ▲                                                              │
-   └────────────────────── respuesta en voz ◄─────────────────────┘
+AirPods ──► iPhone (AirClaude app) ──► Mac: AirClaude channel ──► Claude Code
+   ▲                                                                │
+   └────────────────────── spoken answer ◄──────────────────────────┘
 ```
 
-## Qué hace
+## What it does
 
-- **Gesto en los AirPods para hablar:** doble apretón en la patilla. Lo puedes cambiar a triple o a uno, o activarlo diciendo «Claude …».
-  - Pitido agudo: te está escuchando.
-  - Pitido grave: lo ha enviado. Se envía solo cuando te callas, o al repetir el gesto.
-- **Sin punto naranja entre preguntas:** el micrófono solo se enciende cuando haces el gesto.
-- **Siempre conectado:** si cortas los datos y los vuelves a activar, se reconecta al instante.
-  - Si preguntas sin red, guarda la pregunta y la envía en cuanto vuelve la conexión, durante un máximo de 15 minutos.
-- **En segundo plano:** sigue funcionando con la pantalla apagada.
-- **En español:** el reconocimiento de voz es en el propio iPhone, y Claude responde en español, breve y para oír.
+- **AirPods gesture to talk:** double press on the stem. You can switch it to triple or single press, or activate it by saying "Claude …".
+  - High beep: it's listening.
+  - Low beep: sent. It sends when you stop talking, or when you repeat the gesture.
+- **No orange dot between questions:** the microphone only turns on when you make the gesture.
+- **Always connected:** if you turn mobile data off and on again, it reconnects instantly.
+  - If you ask with no connection, it keeps the question and sends it when you're back online, for up to 15 minutes.
+- **In the background:** keeps working with the screen off.
+- **English or Spanish:** the app is in English by default; switch to Spanish in ⚙️ → Language. Speech recognition runs on the iPhone itself, and Claude answers in your language, short and made for listening. The Mac dashboard has an EN / ES toggle.
 
-## Qué necesitas
+## What you need
 
 | | |
 |---|---|
-| Mac | macOS 14 o superior, con **Xcode** (gratis en la App Store) |
-| Claude Code | Con tu cuenta de Claude (plan Pro o Max): [instalación](https://docs.claude.com/en/docs/claude-code/setup) |
-| iPhone | iOS 17 o superior, y un cable para instalar la app |
-| Auriculares | AirPods (cualquier modelo) o cualquier auricular Bluetooth con botones |
-| Apple ID | Vale uno **gratuito** |
-| Opcional | [Tailscale](https://tailscale.com) (gratis) para usarlo **fuera de casa** con datos móviles |
+| Mac | macOS 14 or later, with **Xcode** (free on the App Store) |
+| Claude Code | With your Claude account (Pro or Max plan): [install](https://docs.claude.com/en/docs/claude-code/setup) |
+| iPhone | iOS 17 or later, plus a cable to install the app |
+| Earbuds | AirPods (any model) or any Bluetooth earbuds with buttons |
+| Apple ID | A **free** one is fine |
+| Optional | [Tailscale](https://tailscale.com) (free) to use it **away from home** on mobile data |
 
-## Instalación (unos 15 minutos)
+## Setup (about 15 minutes)
 
-### 1. Descarga y prepara el Mac
+### 1. Download and prepare your Mac
 
 ```bash
 git clone https://github.com/TU_USUARIO/AirClaude.git
@@ -42,96 +44,97 @@ cd AirClaude
 ./setup.sh
 ```
 
-`setup.sh` hace lo siguiente:
-- Instala lo que falte (xcodegen y Bun, vía Homebrew).
-- Prepara el servidor.
-- Te pide tu **Team ID**, que está en Xcode → Settings → Accounts → tu Apple ID.
-- Genera el proyecto de Xcode.
+`setup.sh` does the following:
+- Installs anything missing (xcodegen and Bun, via Homebrew).
+- Sets up the server.
+- Asks for your **Team ID**, found in Xcode → Settings → Accounts → your Apple ID.
+- Generates the Xcode project.
 
-> ¿Sin Apple ID en Xcode? Abre Xcode → Settings → Accounts → **+** → Apple ID. Con una cuenta gratuita aparece como «Personal Team».
+> No Apple ID in Xcode? Open Xcode → Settings → Accounts → **+** → Apple ID. A free account shows up as "Personal Team".
 
-### 2. Instala la app en tu iPhone
+### 2. Install the app on your iPhone
 
 1. `open ios/AirClaude.xcodeproj`
-2. Conecta el iPhone por cable y desbloquéalo. Si pregunta, pulsa «Confiar».
-3. En el iPhone, activa **Ajustes → Privacidad y seguridad → Modo de desarrollador**. El iPhone se reinicia.
-4. En Xcode, arriba, elige tu iPhone y pulsa **▶**.
-5. La primera vez el iPhone dirá «desarrollador no fiable». Ve a **Ajustes → General → VPN y gestión de dispositivos**, toca tu Apple ID y pulsa **Confiar**. Vuelve a pulsar ▶.
+2. Plug in your iPhone and unlock it. If asked, tap "Trust".
+3. On the iPhone, turn on **Settings → Privacy & Security → Developer Mode**. The iPhone restarts.
+4. In Xcode, pick your iPhone at the top and press **▶**.
+5. The first time, the iPhone says "Untrusted Developer". Go to **Settings → General → VPN & Device Management**, tap your Apple ID and tap **Trust**. Press ▶ again.
 
-> Con un Apple ID gratuito la app **caduca a los 7 días**: conecta el iPhone y pulsa ▶ otra vez, en un minuto vuelve a funcionar. Con el Apple Developer Program (99 USD al año) dura un año y puedes usar TestFlight.
+> With a free Apple ID the app **expires after 7 days**: plug in your iPhone and press ▶ again, and it works again in a minute. With the Apple Developer Program (99 USD/year) it lasts a year and you can use TestFlight.
 
-### 3. Arranca Claude en el Mac
+### 3. Start Claude on your Mac
 
 ```bash
 ./start.sh
 ```
 
-Te muestra **Servidor, Puerto y Token**. Deja esa ventana abierta: es la sesión de Claude que te escucha. El Mac no se dormirá mientras esté abierta y enchufado.
+It shows the **Server, Port and Token**. Keep that window open: it's the Claude session that listens to you. Your Mac won't sleep while it's open and plugged in.
 
-La primera vez Claude Code te pide confirmar que quieres cargar el canal de desarrollo: acepta.
+The first time, Claude Code asks you to confirm loading the development channel: accept.
 
-### 4. Conecta la app
+### 4. Connect the app
 
-> 💡 Con `./start.sh` abierto, entra en **http://localhost:18790** desde el Mac. Es el panel de AirClaude: muestra los tres datos con botones para copiarlos, si el iPhone está conectado, si Tailscale está activo, y las recomendaciones de uso.
+> 💡 With `./start.sh` running, open **http://localhost:18790** on your Mac. It's the AirClaude dashboard: the three values with copy buttons, whether the iPhone is connected, whether Tailscale is on, and usage tips.
 
-En la app pulsa ⚙️, escribe **Servidor**, **Puerto** y **Token**, y pulsa **Conectar**. El punto debe ponerse verde.
+In the app tap ⚙️, enter the **Server**, **Port** and **Token**, and tap **Connect**. The dot should turn green.
 
-Ahora aprieta dos veces la patilla de los AirPods, oirás el pitido agudo, y di por ejemplo: *«¿qué tengo pendiente hoy?»*.
+Now press the AirPods stem twice, wait for the high beep, and say something like: *"what's on my plate today?"*.
 
-## Usarlo fuera de casa (datos móviles)
+## Using it away from home (mobile data)
 
-En la misma wifi basta con el nombre `.local` del Mac. Para usarlo **desde cualquier sitio**:
+On the same Wi-Fi, the Mac's `.local` name is enough. To use it **from anywhere**:
 
-1. Instala Tailscale en el Mac (`brew install --cask tailscale-app`) y en el iPhone (App Store). Inicia sesión **con la misma cuenta** en los dos.
-2. Vuelve a ejecutar `./start.sh`: ahora muestra un servidor tipo `mi-mac.tu-red.ts.net`.
-3. En la app, pon ese nombre como servidor.
-4. En el iPhone, deja Tailscale activado (la opción «VPN On Demand» lo mantiene encendido).
+1. Install Tailscale on your Mac (`brew install --cask tailscale-app`) and on your iPhone (App Store). Sign in **with the same account** on both.
+2. Run `./start.sh` again: it now shows a server like `my-mac.your-net.ts.net`.
+3. In the app, use that name as the server.
+4. On the iPhone, keep Tailscale on (the "VPN On Demand" option keeps it running).
 
-El Mac tiene que estar **encendido, con internet y con `./start.sh` abierto**.
+Your Mac must be **on, online, and running `./start.sh`**.
 
-## Gestos de los AirPods
+## AirPods gestures
 
-| Gesto (AirPods 4 / Pro) | Qué hace en AirClaude |
+| Gesture (AirPods 4 / Pro) | What it does in AirClaude |
 |---|---|
-| 2 apretones | **Hablar** (por defecto). Repetir para enviar o para cortar la respuesta |
-| 3 apretones | Opción alternativa (Ajustes → Gesto) |
-| 1 apretón | Opción alternativa (pierdes play/pausa) |
-| Mantener | Siri (no cambia) |
+| Double press | **Talk** (default). Repeat to send or to stop the answer |
+| Triple press | Alternative option (Settings → Gesture) |
+| Single press | Alternative option (you lose play/pause) |
+| Press and hold | Siri (unchanged) |
 
-Si otra app está reproduciendo música, los gestos van a esa app hasta que la pausas. Es una regla de iOS. El botón grande de la pantalla hace siempre lo mismo que el gesto.
+If another app is playing music, the gestures go to that app until you pause it. That's an iOS rule. The big on-screen button always does the same as the gesture.
 
-## Problemas frecuentes
+## Troubleshooting
 
-| Problema | Solución |
+| Problem | Fix |
 |---|---|
-| El punto se queda amarillo | Comprueba que `./start.sh` está abierto, que servidor, puerto y token son correctos, y que el iPhone y el Mac están en la misma wifi o con Tailscale activo |
-| «unauthorized» | El token no coincide. Cópialo de nuevo desde `./start.sh` o desde http://localhost:18790 en el Mac |
-| El gesto no hace nada | Mira «Último gesto detectado» en Ajustes. Si está vacío, pausa la música de otras apps y abre AirClaude una vez |
-| La app no abre tras unos días | Caducó (Apple ID gratuito): conecta el iPhone y pulsa ▶ en Xcode |
-| Claude contesta en la terminal pero no en el iPhone | Usa el `./start.sh` de esta carpeta: carga el canal y el permiso para responder |
-| La voz suena robótica | iPhone → Ajustes → Accesibilidad → Contenido leído → Voces → Español → descarga una voz «Mejorada» o «Premium» |
+| The dot stays yellow | Check that `./start.sh` is running, that server, port and token are right, and that the iPhone and Mac are on the same Wi-Fi or have Tailscale on |
+| "unauthorized" | The token doesn't match. Copy it again from `./start.sh` or from http://localhost:18790 on the Mac |
+| The gesture does nothing | Check "Last gesture detected" in Settings. If it's empty, pause music in other apps and open AirClaude once |
+| The app won't open after a few days | It expired (free Apple ID): plug in the iPhone and press ▶ in Xcode |
+| Claude answers in Terminal but not on the iPhone | Use the `./start.sh` in this folder: it loads the channel and the permission to reply |
+| The voice sounds robotic | iPhone Settings → Accessibility → Spoken Content → Voices → download an "Enhanced" or "Premium" voice |
 
-## ⚠️ Seguridad: léelo
+## ⚠️ Security: read this
 
-- Quien tenga tu **token** y llegue a tu Mac puede darle órdenes a tu Claude Code. Con eso tiene acceso a lo mismo que tu sesión: archivos, correo y lo que tengas conectado. **No compartas el token**, y no compartas tu Mac en Tailscale con otras personas.
-- Si alguien más quiere usar AirClaude, que haga **su propia instalación** con su Mac y su cuenta.
-- El token se guarda en `~/.claude/channels/airclaude/.channel-token`. Para cambiarlo, borra ese archivo y reinicia `./start.sh`.
-- Este repositorio solo da permiso automático a la herramienta de **responder** (`.claude/settings.json`). Para todo lo demás, Claude te pedirá permiso en la terminal del Mac como siempre. Si vas a usarlo con el iPhone en el bolsillo, piensa bien qué permisos añades.
+- Anyone who has your **token** and can reach your Mac can give orders to your Claude Code. That gives them access to whatever your session has: files, email, and anything you've connected. **Don't share the token**, and don't share your Mac on Tailscale with other people.
+- If someone else wants to use AirClaude, they should do **their own setup** with their own Mac and account.
+- The token is stored in `~/.claude/channels/airclaude/.channel-token`. To change it, delete that file and restart `./start.sh`.
+- This repo only auto-allows the **reply** tool (`.claude/settings.json`). For everything else, Claude asks for permission in the Mac terminal as usual. If you'll use it with your iPhone in your pocket, think carefully about which permissions you add.
 
-## Estructura
+## Structure
 
 ```
 AirClaude/
-├── setup.sh            Instalación (una vez)
-├── start.sh            Arranca Claude con el canal (cada vez)
-├── channel/            Servidor MCP (Bun) que une el iPhone con Claude Code
+├── setup.sh            Setup (once)
+├── start.sh            Starts Claude with the channel (every time)
+├── channel/            MCP server (Bun) linking the iPhone to Claude Code
+│   └── status.html     Mac dashboard (http://localhost:18790)
 └── ios/
-    ├── project.yml     Proyecto (xcodegen)
-    └── AirClaude/      App de iPhone (SwiftUI)
+    ├── project.yml     Project (xcodegen)
+    └── AirClaude/      iPhone app (SwiftUI)
         ├── VoiceView.swift, VoiceViewModel.swift
-        └── Shared/     Conexión, voz, gestos y audio
+        └── Shared/     Connection, voice, gestures, audio and language
 ```
 
-## Créditos y licencia
+## Credits and license
 
-Basado en [VisionClaude](https://github.com/mrdulasolutions/visionclaude) de MR Dula Solutions. Licencia MIT (ver [LICENSE](LICENSE)).
+Made by [@sleyeerz-byte](https://github.com/sleyeerz-byte). Based on [VisionClaude](https://github.com/mrdulasolutions/visionclaude) by MR Dula Solutions. MIT license (see [LICENSE](LICENSE)).

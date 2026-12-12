@@ -2,12 +2,18 @@ import Foundation
 import Combine
 import AVFoundation
 
-enum VoiceState: String {
-    case disconnected = "Desconectado"
-    case idle = "Listo"
-    case listening = "Escuchando"
-    case thinking = "Pensando"
-    case speaking = "Hablando"
+enum VoiceState {
+    case disconnected, idle, listening, thinking, speaking
+
+    var label: String {
+        switch self {
+        case .disconnected: return L("Disconnected", "Desconectado")
+        case .idle: return L("Ready", "Listo")
+        case .listening: return L("Listening", "Escuchando")
+        case .thinking: return L("Thinking", "Pensando")
+        case .speaking: return L("Speaking", "Hablando")
+        }
+    }
 }
 
 /// Voice-only Claude for AirPods (or any headset): no camera.
@@ -23,6 +29,13 @@ final class VoiceViewModel: ObservableObject {
                 || oldValue.gestureTrigger != config.gestureTrigger {
                 applyActivationMode()
             }
+        }
+    }
+    @Published var language: AppLanguage = AppLanguage.current {
+        didSet {
+            AppLanguage.current = language
+            speech.reloadLanguage()
+            if gestureMode { gestures.enterIdle() } else if isConnected { startListening() }
         }
     }
     @Published var state: VoiceState = .disconnected
@@ -176,7 +189,7 @@ final class VoiceViewModel: ObservableObject {
             try speech.startListening()
             state = .listening
         } catch {
-            print("[Voz] Mic error: \(error)")
+            print("[AirClaude] Mic error: \(error)")
         }
     }
 
@@ -213,7 +226,7 @@ final class VoiceViewModel: ObservableObject {
     // MARK: - Wake word ("Claude …")
 
     private static let wakeWords: Set<String> = ["claude", "claud", "clod", "clode", "cloud", "klod", "clau", "clot", "glod"]
-    private static let fillers: Set<String> = ["oye", "hey", "ey", "hola", "ok", "okey", "oiga"]
+    private static let fillers: Set<String> = ["oye", "hey", "ey", "hola", "ok", "okey", "okay", "oiga", "hi", "hello", "yo"]
 
     /// Returns the question, "" when only armed, nil when not addressed to Claude
     private func wakeWord(_ text: String) -> String? {
@@ -241,8 +254,10 @@ final class VoiceViewModel: ObservableObject {
         guard bridge.isConnected else {
             pending = (text, Date())
             notice(networkAvailable
-                   ? "Conectando con el Mac. Te respondo en cuanto conecte."
-                   : "Sin conexión. Lo envío en cuanto actives los datos.")
+                   ? L("Connecting to your Mac. I'll answer as soon as it connects.",
+                       "Conectando con el Mac. Te respondo en cuanto conecte.")
+                   : L("No connection. I'll send it as soon as you're back online.",
+                       "Sin conexión. Lo envío en cuanto actives los datos."))
             return
         }
         send(text)
@@ -251,19 +266,22 @@ final class VoiceViewModel: ObservableObject {
     private func send(_ text: String) {
         waitingReply = true
         state = .thinking
-        let payload = "[Desde AirPods: solo voz, sin cámara. Responde breve, se lee en voz alta.]\n\n\(text)"
+        let payload = L(
+            "[From AirPods: voice only, no camera. Reply briefly in English; it is read aloud.]",
+            "[Desde AirPods: solo voz, sin cámara. Responde breve y en español; se lee en voz alta.]"
+        ) + "\n\n\(text)"
         bridge.sendMessage(text: payload, source: "airpods") { [weak self] _ in
             guard let self, self.waitingReply else { return }
             self.waitingReply = false
             self.replyTimeout?.cancel()
             self.pending = (text, Date())
-            self.notice("Se cortó la conexión. Lo reenvío en cuanto vuelva.")
+            self.notice(L("The connection dropped. I'll resend it when it's back.", "Se cortó la conexión. Lo reenvío en cuanto vuelva."))
         }
         replyTimeout?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.waitingReply else { return }
             self.waitingReply = false
-            self.notice("No me llegó la respuesta. Pregúntamelo otra vez.")
+            self.notice(L("I didn't get an answer. Please ask again.", "No me llegó la respuesta. Pregúntamelo otra vez."))
         }
         replyTimeout = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 150, execute: work)

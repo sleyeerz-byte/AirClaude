@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es"><head>
+<html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AirClaude</title>
 <style>
@@ -96,6 +96,10 @@
     color: var(--muted); font-size: 14px; margin-top: 6px; }
   .warnbox b { color: var(--text); }
 
+  html[lang="en"] .es, html[lang="es"] .en { display: none !important; }
+  .lang { position: fixed; top: 16px; right: 16px; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px; z-index: 5; }
+  .lang button { font: inherit; font-size: 12px; font-weight: 650; border: none; background: none; color: var(--muted); padding: 5px 11px; border-radius: 999px; cursor: pointer; }
+  .lang button.on { background: var(--accent); color: #1a0f0a; }
   footer { text-align: center; color: var(--faint); font-size: 13px; margin-top: 40px; line-height: 1.9; }
   footer .by { color: var(--muted); font-size: 14px; }
   @media (max-width: 560px) {
@@ -105,6 +109,7 @@
   }
 </style>
 </head><body>
+<div class="lang"><button id="b-en" onclick="setLang('en')">EN</button><button id="b-es" onclick="setLang('es')">ES</button></div>
 <div class="wrap">
 
   <header class="hero">
@@ -121,184 +126,202 @@
       </g>
     </svg>
     <h1>Air<span>Claude</span></h1>
-    <p class="tag">Claude Code en tus AirPods. Aprieta, habla y escucha la respuesta.</p>
+    <p class="tag"><span class="en">Claude Code in your AirPods. Squeeze, speak, and hear the answer.</span><span class="es">Claude Code en tus AirPods. Aprieta, habla y escucha la respuesta.</span></p>
     <div class="pills">
-      <span class="pill"><span class="dot ok"></span>Servidor activo</span>
-      <span class="pill" id="clients-pill"><span class="dot warn"></span>Esperando al iPhone…</span>
-      <span class="pill" id="net-pill"><span class="dot"></span>Comprobando red…</span>
+      <span class="pill"><span class="dot ok"></span><span class="en">Server running</span><span class="es">Servidor activo</span></span>
+      <span class="pill" id="clients-pill"><span class="dot warn"></span>Waiting for iPhone…</span>
+      <span class="pill" id="net-pill"><span class="dot"></span>Checking network…</span>
     </div>
   </header>
 
   <section class="card hl">
-    <h2><span class="n">1</span>Conecta tu iPhone</h2>
-    <p class="sub">En la app AirClaude toca ⚙️ y escribe estos tres datos. Después pulsa <b>Conectar</b>: el punto se pondrá verde.</p>
+    <h2><span class="n">1</span><span class="en">Connect your iPhone</span><span class="es">Conecta tu iPhone</span></h2>
+    <p class="sub"><span class="en">In the AirClaude app tap ⚙️ and enter these three values. Then tap <b>Connect</b>: the dot turns green.</span><span class="es">En la app AirClaude toca ⚙️ y escribe estos tres datos. Después pulsa <b>Conectar</b>: el punto se pondrá verde.</span></p>
     <div class="field">
-      <span class="k">Servidor</span>
+      <span class="k"><span class="en">Server</span><span class="es">Servidor</span></span>
       <span class="v secret" id="host">…</span>
-      <button class="btn" onclick="copy('host',this)">Copiar</button>
+      <button class="btn" onclick="copy('host',this)" data-en="Copy" data-es="Copiar">Copy</button>
       <span class="note" id="host-note"></span>
     </div>
     <div class="field">
-      <span class="k">Puerto</span>
+      <span class="k"><span class="en">Port</span><span class="es">Puerto</span></span>
       <span class="v" id="port">…</span>
-      <button class="btn" onclick="copy('port',this)">Copiar</button>
+      <button class="btn" onclick="copy('port',this)" data-en="Copy" data-es="Copiar">Copy</button>
     </div>
     <div class="field">
       <span class="k">Token</span>
       <span class="v secret" id="token">••••••••••••••••</span>
-      <button class="btn primary" onclick="copy('token',this)">Copiar</button>
-      <span class="note">Es la llave de tu Claude. No la compartas ni la publiques.</span>
+      <button class="btn primary" onclick="copy('token',this)" data-en="Copy" data-es="Copiar">Copy</button>
+      <span class="note"><span class="en">This is the key to your Claude. Never share or publish it.</span><span class="es">Es la llave de tu Claude. No la compartas ni la publiques.</span></span>
     </div>
     <div class="row-end">
-      <button class="btn" onclick="reveal(this)">👁 Mostrar</button>
-      <button class="btn primary" onclick="copyAll(this)">📋 Copiar los tres</button>
+      <button class="btn" onclick="reveal(this)" data-en="👁 Show" data-es="👁 Mostrar">👁 Show</button>
+      <button class="btn primary" onclick="copyAll(this)" data-en="📋 Copy all three" data-es="📋 Copiar los tres">📋 Copy all three</button>
     </div>
   </section>
 
   <section class="card">
-    <h2><span class="n">2</span>Úsalo fuera de casa, con datos móviles</h2>
-    <p class="sub">Sin nada extra, AirClaude solo funciona en la misma wifi que el Mac. Con <b>Tailscale</b> (gratis), el iPhone llega a tu Mac desde cualquier sitio: 4G, 5G, otra wifi o el extranjero. La conexión va cifrada y no tienes que tocar el router.</p>
-    <div class="status-box" id="ts-box"><span class="dot"></span><span>Comprobando Tailscale…</span></div>
+    <h2><span class="n">2</span><span class="en">Use it away from home, on mobile data</span><span class="es">Úsalo fuera de casa, con datos móviles</span></h2>
+    <p class="sub"><span class="en">Out of the box, AirClaude only works on the same Wi-Fi as your Mac. With <b>Tailscale</b> (free), your iPhone reaches your Mac from anywhere: 4G, 5G, another Wi-Fi, or abroad. The connection is encrypted and you never touch your router.</span><span class="es">Sin nada extra, AirClaude solo funciona en la misma wifi que el Mac. Con <b>Tailscale</b> (gratis), el iPhone llega a tu Mac desde cualquier sitio: 4G, 5G, otra wifi o el extranjero. La conexión va cifrada y no tienes que tocar el router.</span></p>
+    <div class="status-box" id="ts-box"><span class="dot"></span><span>Checking Tailscale…</span></div>
     <ol class="steps">
-      <li><b>Instala Tailscale en el Mac</b>
-        <p>En la Terminal: <code>brew install --cask tailscale-app</code>. Ábrelo desde la barra de menús e inicia sesión.</p></li>
-      <li><b>Instala Tailscale en el iPhone</b>
-        <p>Desde la App Store. Inicia sesión <b>con la misma cuenta</b> que en el Mac y acepta añadir la VPN.</p></li>
-      <li><b>Usa el nombre de Tailscale como servidor</b>
-        <p>Recarga esta página: arriba aparecerá un servidor del tipo <code>mi-mac.tu-red.ts.net</code>. Sirve con wifi y con datos, así que no tendrás que cambiarlo nunca.</p></li>
-      <li><b>Que se reconecte solo</b>
-        <p>En la app Tailscale del iPhone, activa <b>VPN On Demand</b>. Así vuelve sola al cambiar de red o al activar los datos.</p></li>
-      <li><b>Mac despierto</b>
-        <p>Deja el Mac enchufado y con <code>./start.sh</code> abierto: ese script impide que se duerma. Con la tapa cerrada solo sigue despierto si está enchufado a la corriente y a una pantalla externa; si no, déjala abierta con el brillo al mínimo.</p></li>
+      <li><span class="en"><b>Install Tailscale on your Mac</b></span><span class="es"><b>Instala Tailscale en el Mac</b></span>
+        <p><span class="en">In Terminal: <code>brew install --cask tailscale-app</code>. Open it from the menu bar and sign in.</span><span class="es">En la Terminal: <code>brew install --cask tailscale-app</code>. Ábrelo desde la barra de menús e inicia sesión.</span></p></li>
+      <li><span class="en"><b>Install Tailscale on your iPhone</b></span><span class="es"><b>Instala Tailscale en el iPhone</b></span>
+        <p><span class="en">From the App Store. Sign in <b>with the same account</b> as on your Mac and allow it to add the VPN.</span><span class="es">Desde la App Store. Inicia sesión <b>con la misma cuenta</b> que en el Mac y acepta añadir la VPN.</span></p></li>
+      <li><span class="en"><b>Use the Tailscale name as the server</b></span><span class="es"><b>Usa el nombre de Tailscale como servidor</b></span>
+        <p><span class="en">Reload this page: the server above becomes something like <code>my-mac.your-net.ts.net</code>. It works on Wi-Fi and mobile data, so you never have to change it.</span><span class="es">Recarga esta página: arriba aparecerá un servidor del tipo <code>mi-mac.tu-red.ts.net</code>. Sirve con wifi y con datos, así que no tendrás que cambiarlo nunca.</span></p></li>
+      <li><span class="en"><b>Reconnect automatically</b></span><span class="es"><b>Que se reconecte solo</b></span>
+        <p><span class="en">In the Tailscale app on your iPhone, turn on <b>VPN On Demand</b>. It comes back by itself when you switch networks or turn data on.</span><span class="es">En la app Tailscale del iPhone, activa <b>VPN On Demand</b>. Así vuelve sola al cambiar de red o al activar los datos.</span></p></li>
+      <li><span class="en"><b>Keep your Mac awake</b></span><span class="es"><b>Mac despierto</b></span>
+        <p><span class="en">Leave your Mac plugged in with <code>./start.sh</code> running: the script stops it from sleeping. With the lid closed it only stays awake when connected to power and an external display; otherwise leave the lid open with the brightness all the way down.</span><span class="es">Deja el <span class="en">Keep your Mac plugged in</span><span class="es">Mac enchufado</span> y con <code>./start.sh</code> abierto: ese script impide que se duerma. Con la tapa cerrada solo sigue despierto si está enchufado a la corriente y a una pantalla externa; si no, déjala abierta con el brillo al mínimo.</span></p></li>
     </ol>
-    <div class="warnbox"><b>¿Apagas los datos para ahorrar?</b> No pasa nada. Si preguntas sin red, AirClaude guarda la pregunta y la envía sola en cuanto vuelven los datos (durante 15 minutos como máximo). Al volver la red, se reconecta en uno o dos segundos.</div>
+    <div class="warnbox"><span class="en"><b>Turning data off to save it?</b> No problem. If you ask with no connection, AirClaude keeps the question and sends it as soon as you're back online (for up to 15 minutes). It reconnects within a second or two.</span><span class="es"><b>¿Apagas los datos para ahorrar?</b> No pasa nada. Si preguntas sin red, AirClaude guarda la pregunta y la envía sola en cuanto vuelven los datos (durante 15 minutos como máximo). Al volver la red, se reconecta en uno o dos segundos.</span></div>
   </section>
 
   <section class="card">
-    <h2><span class="n">3</span>Cómo se usa</h2>
-    <p class="sub">Abre la app una vez con los AirPods puestos. Después puede quedarse en segundo plano, con el iPhone bloqueado en el bolsillo.</p>
+    <h2><span class="n">3</span><span class="en">How to use it</span><span class="es">Cómo se usa</span></h2>
+    <p class="sub"><span class="en">Open the app once with your AirPods in. After that it can stay in the background with your iPhone locked in your pocket.</span><span class="es">Abre la app una vez con los AirPods puestos. Después puede quedarse en segundo plano, con el iPhone bloqueado en el bolsillo.</span></p>
     <table>
-      <tr><td>2 apretones en la patilla</td><td>Pitido agudo: <b>te escucha</b>. Habla con normalidad.</td></tr>
-      <tr><td>Te callas un momento</td><td>Pitido grave: <b>enviado</b>. Claude piensa y te responde al oído.</td></tr>
-      <tr><td>2 apretones mientras hablas</td><td>Lo envía ya, sin esperar al silencio.</td></tr>
-      <tr><td>2 apretones mientras responde</td><td>Corta la respuesta.</td></tr>
-      <tr><td>Mantener la patilla</td><td>Siri, como siempre.</td></tr>
+      <tr class="en"><td>Press the stem twice</td><td>High beep: <b>listening</b>. Just talk normally.</td></tr><tr class="es"><td>2 apretones en la patilla</td><td>Pitido agudo: <b>te escucha</b>. Habla con normalidad.</td></tr>
+      <tr class="en"><td>Stop talking for a moment</td><td>Low beep: <b>sent</b>. Claude thinks and answers in your ear.</td></tr><tr class="es"><td>Te callas un momento</td><td>Pitido grave: <b>enviado</b>. Claude piensa y te responde al oído.</td></tr>
+      <tr class="en"><td>Press twice while talking</td><td>Sends right away, without waiting for silence.</td></tr><tr class="es"><td>2 apretones mientras hablas</td><td>Lo envía ya, sin esperar al silencio.</td></tr>
+      <tr class="en"><td>Press twice while it answers</td><td>Stops the answer.</td></tr><tr class="es"><td>2 apretones mientras responde</td><td>Corta la respuesta.</td></tr>
+      <tr class="en"><td>Press and hold the stem</td><td>Siri, as usual.</td></tr><tr class="es"><td>Mantener la patilla</td><td>Siri, como siempre.</td></tr>
     </table>
-    <p class="sub" style="margin:18px 0 10px">Ideas para empezar:</p>
+    <p class="sub" style="margin:18px 0 10px"><span class="en">Ideas to get started:</span><span class="es">Ideas para empezar:</span></p>
     <div class="examples">
-      <span class="ex">«¿Qué tengo pendiente hoy?»</span>
-      <span class="ex">«Resúmeme los correos nuevos»</span>
-      <span class="ex">«Apunta esta idea en mis notas»</span>
-      <span class="ex">«¿Cómo se dice "la cuenta, por favor" en italiano?»</span>
-      <span class="ex">«¿Terminó lo que dejé haciendo en el Mac?»</span>
+      <span class="ex"><span class="en">“What’s on my plate today?”</span><span class="es">«¿Qué tengo pendiente hoy?»</span></span>
+      <span class="ex"><span class="en">“Summarize my new emails”</span><span class="es">«Resúmeme los correos nuevos»</span></span>
+      <span class="ex"><span class="en">“Add this idea to my notes”</span><span class="es">«Apunta esta idea en mis notas»</span></span>
+      <span class="ex"><span class="en">“How do I say ‘the check, please’ in Italian?”</span><span class="es">«¿Cómo se dice "la cuenta, por favor" en italiano?»</span></span>
+      <span class="ex"><span class="en">“Did the task I left running on my Mac finish?”</span><span class="es">«¿Terminó lo que dejé haciendo en el Mac?»</span></span>
     </div>
   </section>
 
   <section class="card">
-    <h2><span class="n">4</span>Recomendaciones</h2>
-    <p class="sub">Para que vaya fluido y te dure la batería.</p>
+    <h2><span class="n">4</span><span class="en">Tips</span><span class="es">Recomendaciones</span></h2>
+    <p class="sub"><span class="en">For a smooth experience and longer battery life.</span><span class="es">Para que vaya fluido y te dure la batería.</span></p>
     <div class="grid">
-      <div class="tip"><div class="ic">🎯</div><h3>Pregunta corto y concreto</h3><p>Una cosa por pregunta. Las respuestas son breves porque se leen en voz alta; si quieres más, di «explícamelo con detalle».</p></div>
-      <div class="tip"><div class="ic">🎵</div><h3>Pausa la música</h3><p>Si otra app está sonando, iOS le manda los gestos a esa app. Pausa la música o usa el botón grande de AirClaude.</p></div>
-      <div class="tip"><div class="ic">🔋</div><h3>Modo gesto = menos batería</h3><p>Entre preguntas el micrófono está apagado y no ves el punto naranja. El modo «Diciendo Claude» escucha todo el rato y gasta más.</p></div>
-      <div class="tip"><div class="ic">🗣</div><h3>Voz más natural</h3><p>iPhone → Ajustes → Accesibilidad → Contenido leído → Voces → Español: descarga una voz «Mejorada» o «Premium». O añade ElevenLabs abajo.</p></div>
-      <div class="tip"><div class="ic">💻</div><h3>Mac enchufado</h3><p>El trabajo lo hace el Mac: déjalo con corriente, con internet y con <code>./start.sh</code> abierto en la Terminal.</p></div>
-      <div class="tip"><div class="ic">🔐</div><h3>Cuidado con los permisos</h3><p>Para acciones delicadas, Claude pide permiso en el Mac. Si lo usas con el iPhone en el bolsillo, no le des permisos amplios que no revisarías.</p></div>
-      <div class="tip"><div class="ic">🌍</div><h3>De viaje</h3><p>Va bien con roaming y redes lentas: solo envía texto, muy pocos datos por pregunta. El reconocimiento de voz se hace en el propio iPhone.</p></div>
-      <div class="tip"><div class="ic">⏳</div><h3>Caduca a los 7 días</h3><p>Con un Apple ID gratuito hay que renovar la app: conecta el iPhone al Mac y pulsa ▶ en Xcode. Hazlo antes de un viaje.</p></div>
+      <div class="tip"><div class="ic">🎯</div><h3><span class="en">Keep questions short</span><span class="es">Pregunta corto y concreto</span></h3><p><span class="en">One thing per question. Answers are short because they are read aloud; for more, say “explain it in detail”.</span><span class="es">Una cosa por pregunta. Las respuestas son breves porque se leen en voz alta; si quieres más, di «explícamelo con detalle».</span></p></div>
+      <div class="tip"><div class="ic">🎵</div><h3><span class="en">Pause your music</span><span class="es">Pausa la música</span></h3><p><span class="en">If another app is playing, iOS sends the gestures to that app. Pause the music or use the big AirClaude button.</span><span class="es">Si otra app está sonando, iOS le manda los gestos a esa app. Pausa la música o usa el botón grande de AirClaude.</span></p></div>
+      <div class="tip"><div class="ic">🔋</div><h3><span class="en">Gesture mode saves battery</span><span class="es">Modo gesto = menos batería</span></h3><p><span class="en">Between questions the mic is off (no orange dot). “Saying Claude” mode listens all the time and uses more battery.</span><span class="es">Entre preguntas el micrófono está apagado y no ves el punto naranja. El modo «Diciendo Claude» escucha todo el rato y gasta más.</span></p></div>
+      <div class="tip"><div class="ic">🗣</div><h3><span class="en">A more natural voice</span><span class="es">Voz más natural</span></h3><p><span class="en">iPhone Settings → Accessibility → Spoken Content → Voices: download an “Enhanced” or “Premium” voice. Or add ElevenLabs below.</span><span class="es">iPhone → Ajustes → Accesibilidad → Contenido leído → Voces → Español: descarga una voz «Mejorada» o «Premium». O añade ElevenLabs abajo.</span></p></div>
+      <div class="tip"><div class="ic">💻</div><h3>Mac enchufado</h3><p><span class="en">Your Mac does the work: keep it on power, online, with <code>./start.sh</code> open in Terminal.</span><span class="es">El trabajo lo hace el Mac: déjalo con corriente, con internet y con <code>./start.sh</code> abierto en la Terminal.</span></p></div>
+      <div class="tip"><div class="ic">🔐</div><h3><span class="en">Be careful with permissions</span><span class="es">Cuidado con los permisos</span></h3><p><span class="en">For sensitive actions Claude asks for permission on the Mac. If you use it with your phone in your pocket, don't grant broad permissions you wouldn't review.</span><span class="es">Para acciones delicadas, Claude pide permiso en el Mac. Si lo usas con el iPhone en el bolsillo, no le des permisos amplios que no revisarías.</span></p></div>
+      <div class="tip"><div class="ic">🌍</div><h3><span class="en">Traveling</span><span class="es">De viaje</span></h3><p><span class="en">Works fine on roaming and slow networks: it only sends text, very little data per question. Speech recognition runs on the iPhone itself.</span><span class="es">Va bien con roaming y redes lentas: solo envía texto, muy pocos datos por pregunta. El reconocimiento de voz se hace en el propio iPhone.</span></p></div>
+      <div class="tip"><div class="ic">⏳</div><h3><span class="en">Expires after 7 days</span><span class="es">Caduca a los 7 días</span></h3><p><span class="en">With a free Apple ID the app must be renewed: plug your iPhone into the Mac and press ▶ in Xcode. Do it before a trip.</span><span class="es">Con un Apple ID gratuito hay que renovar la app: conecta el iPhone al Mac y pulsa ▶ en Xcode. Hazlo antes de un viaje.</span></p></div>
     </div>
   </section>
 
   <section class="card">
-    <h2><span class="n">5</span>Voz premium <span style="color:var(--faint);font-weight:500;font-size:14px">(opcional)</span></h2>
-    <p class="sub">Con una clave de <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">ElevenLabs</a>, Claude te responde con una voz muy natural. Sin clave se usa la voz del iPhone, que funciona incluso sin red.</p>
+    <h2><span class="n">5</span><span class="en">Premium voice</span><span class="es">Voz premium</span> <span style="color:var(--faint);font-weight:500;font-size:14px"><span class="en">(optional)</span><span class="es">(opcional)</span></span></h2>
+    <p class="sub"><span class="en">With an <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">ElevenLabs</a> key, Claude answers in a very natural voice. Without one, the iPhone voice is used, which works even offline.</span><span class="es">Con una clave de <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">ElevenLabs</a>, Claude te responde con una voz muy natural. Sin clave se usa la voz del iPhone, que funciona incluso sin red.</span></p>
     <div class="inline">
-      <input id="eleven-key" type="password" placeholder="Pega tu clave de ElevenLabs" autocomplete="off">
-      <button class="btn primary" onclick="saveElevenKey()">Guardar</button>
+      <input id="eleven-key" type="password" placeholder="Paste your ElevenLabs key" autocomplete="off">
+      <button class="btn primary" onclick="saveElevenKey()" data-en="Save" data-es="Guardar">Save</button>
     </div>
-    <div class="msg" id="eleven-status">Comprobando…</div>
+    <div class="msg" id="eleven-status">Checking…</div>
   </section>
 
   <section class="card">
-    <h2><span class="n">?</span>Si algo falla</h2>
-    <details><summary>El punto de la app se queda amarillo</summary>
-      <p>Comprueba que <code>./start.sh</code> sigue abierto en el Mac, que el servidor y el token coinciden con los de esta página, y que el iPhone está en la misma wifi o tiene Tailscale activo.</p></details>
-    <details><summary>Dice «unauthorized»</summary>
-      <p>El token no coincide: cópialo otra vez desde esta página. Si quieres uno nuevo, borra <code>~/.claude/channels/airclaude/.channel-token</code> y reinicia <code>./start.sh</code>.</p></details>
-    <details><summary>El gesto no hace nada</summary>
-      <p>En la app, mira Ajustes → «Último gesto detectado». Si no cambia al apretar, pausa la música de otras apps y abre AirClaude una vez para que recupere los gestos.</p></details>
-    <details><summary>Claude contesta en la terminal pero no en el iPhone</summary>
-      <p>Arranca siempre con <code>./start.sh</code> desde la carpeta de AirClaude: carga el canal y el permiso para responder.</p></details>
-    <details><summary>En casa funciona, con datos no</summary>
-      <p>Estás usando el nombre <code>.local</code>, que solo existe en tu wifi. Instala Tailscale (paso 2) y usa el nombre <code>.ts.net</code>.</p></details>
-    <details><summary>«Puerto en uso» al arrancar</summary>
-      <p>Ya hay otro AirClaude abierto. Cierra la otra ventana de la Terminal o arranca en otro puerto con <code>AIRCLAUDE_PORT=18791 ./start.sh</code>.</p></details>
+    <h2><span class="n">?</span><span class="en">Troubleshooting</span><span class="es">Si algo falla</span></h2>
+    <details><summary><span class="en">The dot in the app stays yellow</span><span class="es">El punto de la app se queda amarillo</span></summary>
+      <p><span class="en">Check that <code>./start.sh</code> is still running on the Mac, that the server and token match this page, and that the iPhone is on the same Wi-Fi or has Tailscale on.</span><span class="es">Comprueba que <code>./start.sh</code> sigue abierto en el Mac, que el servidor y el token coinciden con los de esta página, y que el iPhone está en la misma wifi o tiene Tailscale activo.</span></p></details>
+    <details><summary><span class="en">It says “unauthorized”</span><span class="es">Dice «unauthorized»</span></summary>
+      <p><span class="en">The token doesn't match: copy it again from this page. For a new one, delete <code>~/.claude/channels/airclaude/.channel-token</code> and restart <code>./start.sh</code>.</span><span class="es">El token no coincide: cópialo otra vez desde esta página. Si quieres uno nuevo, borra <code>~/.claude/channels/airclaude/.channel-token</code> y reinicia <code>./start.sh</code>.</span></p></details>
+    <details><summary><span class="en">The gesture does nothing</span><span class="es">El gesto no hace nada</span></summary>
+      <p><span class="en">In the app, check Settings → “Last gesture detected”. If it doesn't change when you press, pause music in other apps and open AirClaude once so it takes the gestures back.</span><span class="es">En la app, mira Ajustes → «Último gesto detectado». Si no cambia al apretar, pausa la música de otras apps y abre AirClaude una vez para que recupere los gestos.</span></p></details>
+    <details><summary><span class="en">Claude answers in Terminal but not on the iPhone</span><span class="es">Claude contesta en la terminal pero no en el iPhone</span></summary>
+      <p><span class="en">Always start with <code>./start.sh</code> from the AirClaude folder: it loads the channel and the permission to reply.</span><span class="es">Arranca siempre con <code>./start.sh</code> desde la carpeta de AirClaude: carga el canal y el permiso para responder.</span></p></details>
+    <details><summary><span class="en">Works at home, not on mobile data</span><span class="es">En casa funciona, con datos no</span></summary>
+      <p><span class="en">You're using the <code>.local</code> name, which only exists on your Wi-Fi. Install Tailscale (step 2) and use the <code>.ts.net</code> name.</span><span class="es">Estás usando el nombre <code>.local</code>, que solo existe en tu wifi. Instala Tailscale (paso 2) y usa el nombre <code>.ts.net</code>.</span></p></details>
+    <details><summary><span class="en">“Port in use” on start</span><span class="es">«Puerto en uso» al arrancar</span></summary>
+      <p><span class="en">Another AirClaude is already running. Close the other Terminal window or start on another port with <code>AIRCLAUDE_PORT=18791 ./start.sh</code>.</span><span class="es">Ya hay otro AirClaude abierto. Cierra la otra ventana de la Terminal o arranca en otro puerto con <code>AIRCLAUDE_PORT=18791 ./start.sh</code>.</span></p></details>
   </section>
 
   <footer>
-    <div class="by">AirClaude · por <a href="https://github.com/sleyeerz-byte" target="_blank" rel="noopener">@sleyeerz-byte</a></div>
-    <div><a href="https://github.com/sleyeerz-byte/AirClaude" target="_blank" rel="noopener">Código y guía en GitHub</a> · Basado en <a href="https://github.com/mrdulasolutions/visionclaude" target="_blank" rel="noopener">VisionClaude</a> (MIT)</div>
-    <div>Proyecto independiente, sin relación con Anthropic ni con Apple.</div>
+    <div class="by">AirClaude · <span class="en">by</span><span class="es">por</span> <a href="https://github.com/sleyeerz-byte" target="_blank" rel="noopener">@sleyeerz-byte</a></div>
+    <div><a href="https://github.com/sleyeerz-byte/AirClaude" target="_blank" rel="noopener"><span class="en">Code and guide on GitHub</span><span class="es">Código y guía en GitHub</span></a> · <span class="en">Based on</span><span class="es">Basado en</span> <a href="https://github.com/mrdulasolutions/visionclaude" target="_blank" rel="noopener">VisionClaude</a> (MIT)</div>
+    <div><span class="en">Independent project, not affiliated with Anthropic or Apple.</span><span class="es">Proyecto independiente, sin relación con Anthropic ni con Apple.</span></div>
   </footer>
 </div>
 
 <script>
 var TOKEN = '';
+var LANG = localStorage.getItem('airclaude-lang') || 'en';
+function t(en, es) { return LANG === 'es' ? es : en; }
+var last = {};
+function setLang(l) {
+  LANG = l; localStorage.setItem('airclaude-lang', l);
+  document.documentElement.lang = l;
+  $('b-en').classList.toggle('on', l === 'en'); $('b-es').classList.toggle('on', l === 'es');
+  $('eleven-key').placeholder = t('Paste your ElevenLabs key', 'Pega tu clave de ElevenLabs');
+  document.querySelectorAll('[data-en]').forEach(function (b) { b.textContent = t(b.dataset.en, b.dataset.es); });
+  renderNet(); renderHealth();
+}
 function $(id) { return document.getElementById(id); }
 $('port').textContent = location.port || '18790';
 
 fetch('/token').then(function (r) { return r.json(); }).then(function (d) {
   if (d.token) { TOKEN = d.token; $('token').textContent = d.token; }
-  else { $('token').textContent = 'Abre esta página en el Mac (localhost)'; $('token').classList.add('show'); }
+  else { $('token').textContent = t('Open this page on the Mac (localhost)', 'Abre esta página en el Mac (localhost)'); $('token').classList.add('show'); }
 }).catch(function () {});
 
 fetch('/local-ip').then(function (r) { return r.json(); }).then(function (d) {
   if (d.port) $('port').textContent = d.port;
+  last.net = d;
+  $('host').textContent = d.tailscale || d.lan || d.preferred || 'unknown';
+  renderNet();
+}).catch(function () { $('host').textContent = 'unknown'; });
+
+function renderNet() {
+  var d = last.net; if (!d) return;
   if (d.tailscale) {
-    $('host').textContent = d.tailscale;
-    $('host-note').textContent = 'Nombre de Tailscale: funciona con wifi y con datos móviles.';
-    $('ts-box').innerHTML = '<span class="dot ok"></span><span>Tailscale está activo en este Mac. Solo falta instalarlo en el iPhone (pasos 2 y 4).</span>';
-    $('net-pill').innerHTML = '<span class="dot ok"></span>Wifi y datos móviles';
+    $('host-note').textContent = t('Tailscale name: works on Wi-Fi and mobile data.', 'Nombre de Tailscale: funciona con wifi y con datos móviles.');
+    $('ts-box').innerHTML = '<span class="dot ok"></span><span>' + t('Tailscale is running on this Mac. Just install it on your iPhone (steps 2 and 4).', 'Tailscale está activo en este Mac. Solo falta instalarlo en el iPhone (pasos 2 y 4).') + '</span>';
+    $('net-pill').innerHTML = '<span class="dot ok"></span>' + t('Wi-Fi and mobile data', 'Wifi y datos móviles');
   } else {
-    $('host').textContent = d.lan || d.preferred || 'desconocido';
-    $('host-note').textContent = 'Solo funciona en la misma wifi. Para datos móviles, mira el paso 2.';
-    $('ts-box').innerHTML = '<span class="dot warn"></span><span>Tailscale no está instalado en este Mac, o no ha iniciado sesión.</span>';
-    $('net-pill').innerHTML = '<span class="dot warn"></span>Solo en esta wifi';
+    $('host-note').textContent = t('Same Wi-Fi only. For mobile data, see step 2.', 'Solo funciona en la misma wifi. Para datos móviles, mira el paso 2.');
+    $('ts-box').innerHTML = '<span class="dot warn"></span><span>' + t("Tailscale isn't installed on this Mac, or isn't signed in.", 'Tailscale no está instalado en este Mac, o no ha iniciado sesión.') + '</span>';
+    $('net-pill').innerHTML = '<span class="dot warn"></span>' + t('This Wi-Fi only', 'Solo en esta wifi');
   }
-}).catch(function () { $('host').textContent = 'desconocido'; });
+}
 
 function health() {
-  fetch('/health').then(function (r) { return r.json(); }).then(function (d) {
-    var n = d.clients || 0;
-    $('clients-pill').innerHTML = n > 0
-      ? '<span class="dot ok"></span>' + (n === 1 ? 'iPhone conectado' : n + ' dispositivos conectados')
-      : '<span class="dot warn"></span>Esperando al iPhone…';
-    $('eleven-status').textContent = d.tts ? '✅ Clave guardada: respuestas con voz de ElevenLabs.' : 'Sin clave: se usa la voz del iPhone.';
-  }).catch(function () {
-    $('clients-pill').innerHTML = '<span class="dot bad"></span>Servidor detenido';
-  });
+  fetch('/health').then(function (r) { return r.json(); }).then(function (d) { last.health = d; renderHealth(); })
+    .catch(function () { last.health = 'down'; renderHealth(); });
 }
-health(); setInterval(health, 3000);
+function renderHealth() {
+  var d = last.health; if (!d) return;
+  if (d === 'down') { $('clients-pill').innerHTML = '<span class="dot bad"></span>' + t('Server stopped', 'Servidor detenido'); return; }
+  var n = d.clients || 0;
+  $('clients-pill').innerHTML = n > 0
+    ? '<span class="dot ok"></span>' + (n === 1 ? t('iPhone connected', 'iPhone conectado') : n + t(' devices connected', ' dispositivos conectados'))
+    : '<span class="dot warn"></span>' + t('Waiting for iPhone…', 'Esperando al iPhone…');
+  $('eleven-status').textContent = d.tts ? t('✅ Key saved: replies use the ElevenLabs voice.', '✅ Clave guardada: respuestas con voz de ElevenLabs.') : t('No key: the iPhone voice is used.', 'Sin clave: se usa la voz del iPhone.');
+}
+setLang(LANG); health(); setInterval(health, 3000);
 
 function flash(btn, txt) { var o = btn.textContent; btn.textContent = txt; setTimeout(function () { btn.textContent = o; }, 1800); }
-function copy(id, btn) { navigator.clipboard.writeText($(id).textContent).then(function () { flash(btn, '✓ Copiado'); }); }
+function copy(id, btn) { navigator.clipboard.writeText($(id).textContent).then(function () { flash(btn, t('✓ Copied', '✓ Copiado')); }); }
 function copyAll(btn) {
-  var t = 'AirClaude\nServidor: ' + $('host').textContent + '\nPuerto: ' + $('port').textContent + '\nToken: ' + $('token').textContent;
-  navigator.clipboard.writeText(t).then(function () { flash(btn, '✓ Copiado'); });
+  var txt = 'AirClaude\n' + t('Server', 'Servidor') + ': ' + $('host').textContent + '\n' + t('Port', 'Puerto') + ': ' + $('port').textContent + '\nToken: ' + $('token').textContent;
+  navigator.clipboard.writeText(txt).then(function () { flash(btn, t('✓ Copied', '✓ Copiado')); });
 }
 function reveal(btn) {
   var els = document.querySelectorAll('.secret');
   var show = !els[0].classList.contains('show');
   els.forEach(function (e) { e.classList.toggle('show', show); });
-  btn.textContent = show ? '🙈 Ocultar' : '👁 Mostrar';
+  btn.textContent = show ? t('🙈 Hide', '🙈 Ocultar') : t('👁 Show', '👁 Mostrar');
 }
 function saveElevenKey() {
   var key = $('eleven-key').value.trim(), s = $('eleven-status');
-  if (!key) { s.textContent = 'Pega primero la clave.'; s.style.color = 'var(--bad)'; return; }
+  if (!key) { s.textContent = t('Paste the key first.', 'Pega primero la clave.'); s.style.color = 'var(--bad)'; return; }
   fetch('/config/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN }, body: JSON.stringify({ key: key }) })
     .then(function (r) { return r.json(); }).then(function (d) {
-      if (d.ok) { s.textContent = '✅ Guardada y activa.'; s.style.color = 'var(--ok)'; $('eleven-key').value = ''; }
-      else { s.textContent = '❌ ' + (d.error || 'No se pudo guardar'); s.style.color = 'var(--bad)'; }
+      if (d.ok) { s.textContent = t('✅ Saved and active.', '✅ Guardada y activa.'); s.style.color = 'var(--ok)'; $('eleven-key').value = ''; }
+      else { s.textContent = '❌ ' + (d.error || t('Could not save', 'No se pudo guardar')); s.style.color = 'var(--bad)'; }
     }).catch(function (e) { s.textContent = '❌ ' + e.message; s.style.color = 'var(--bad)'; });
 }
 </script>

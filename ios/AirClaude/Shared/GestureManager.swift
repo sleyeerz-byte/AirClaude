@@ -15,9 +15,9 @@ final class GestureManager: ObservableObject {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .next: return "Siguiente canción"
-            case .previous: return "Canción anterior"
-            case .playPause: return "Play / Pausa"
+            case .next: return L("Next track", "Siguiente canción")
+            case .previous: return L("Previous track", "Canción anterior")
+            case .playPause: return L("Play / Pause", "Play / Pausa")
             }
         }
     }
@@ -125,7 +125,7 @@ final class GestureManager: ObservableObject {
         guard ownNowPlaying else { return }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [
             MPMediaItemPropertyTitle: "AirClaude",
-            MPMediaItemPropertyArtist: "Gesto para hablar",
+            MPMediaItemPropertyArtist: L("Gesture to talk", "Gesto para hablar"),
             MPNowPlayingInfoPropertyPlaybackRate: 1.0,
         ]
     }

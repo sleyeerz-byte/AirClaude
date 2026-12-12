@@ -40,11 +40,11 @@
 		<string>_http._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>AirClaude se conecta a tu sesión de Claude en el Mac.</string>
+	<string>AirClaude connects to your Claude session on your Mac.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>AirClaude necesita el micrófono (de tus AirPods) para que hables con Claude.</string>
+	<string>AirClaude uses the microphone (on your AirPods) so you can talk to Claude.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>AirClaude pasa a texto lo que dices, en el propio iPhone.</string>
+	<string>AirClaude turns what you say into text, on your iPhone.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

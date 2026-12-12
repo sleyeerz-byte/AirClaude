@@ -1,5 +1,5 @@
 #!/bin/bash
-# AirClaude — instalación en el Mac. Ejecuta:  ./setup.sh
+# AirClaude — setup en el Mac. Ejecuta:  ./setup.sh
 set -e
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
@@ -9,39 +9,39 @@ warn() { echo "  ⚠️  $1"; }
 fail() { echo "  ❌ $1"; exit 1; }
 
 echo ""
-echo "🎧 AirClaude — instalación"
+echo "🎧 AirClaude — setup"
 echo ""
 
-# 1. Herramientas
-echo "1/4 Comprobando herramientas…"
-[ "$(uname)" = "Darwin" ] || fail "Necesitas un Mac."
-xcode-select -p >/dev/null 2>&1 && [ -d /Applications/Xcode.app ] || fail "Instala Xcode desde la App Store y ábrelo una vez."
+# 1. Tools
+echo "1/4 Checking tools…"
+[ "$(uname)" = "Darwin" ] || fail "You need a Mac."
+xcode-select -p >/dev/null 2>&1 && [ -d /Applications/Xcode.app ] || fail "Install Xcode from the App Store and open it once."
 ok "Xcode"
 
 if ! command -v brew >/dev/null 2>&1; then
-  fail "Falta Homebrew. Instálalo desde https://brew.sh y vuelve a ejecutar ./setup.sh"
+  fail "Homebrew is missing. Install it from https://brew.sh and run ./setup.sh again"
 fi
 ok "Homebrew"
 
-command -v xcodegen >/dev/null 2>&1 || { echo "  Instalando xcodegen…"; brew install xcodegen; }
+command -v xcodegen >/dev/null 2>&1 || { echo "  Installing xcodegen…"; brew install xcodegen; }
 ok "xcodegen"
 
 BUN="$(command -v bun || true)"
 [ -z "$BUN" ] && [ -x "$HOME/.bun/bin/bun" ] && BUN="$HOME/.bun/bin/bun"
 if [ -z "$BUN" ]; then
-  echo "  Instalando Bun…"; brew install oven-sh/bun/bun; BUN="$(command -v bun)"
+  echo "  Installing Bun…"; brew install oven-sh/bun/bun; BUN="$(command -v bun)"
 fi
 ok "Bun ($BUN)"
 
 if command -v claude >/dev/null 2>&1; then
   ok "Claude Code"
 else
-  warn "Falta Claude Code. Instálalo:  curl -fsSL https://claude.ai/install.sh | bash   y luego ejecuta  claude  para iniciar sesión."
+  warn "Claude Code is missing. Install it:  curl -fsSL https://claude.ai/install.sh | bash   then run  claude  to sign in."
 fi
 
-# 2. Servidor del canal
+# 2. Channel server
 echo ""
-echo "2/4 Preparando el servidor del canal…"
+echo "2/4 Setting up the channel server…"
 (cd channel && "$BUN" install --no-summary)
 cat > .mcp.json <<EOF
 {
@@ -53,31 +53,31 @@ cat > .mcp.json <<EOF
   }
 }
 EOF
-ok "Canal listo (.mcp.json)"
+ok "Channel ready (.mcp.json)"
 
-# 3. Firma de la app
+# 3. App signing
 echo ""
-echo "3/4 Firma de la app de iPhone…"
+echo "3/4 iPhone app signing…"
 if [ ! -f ios/Local.xcconfig ]; then
-  echo "  Tu Team ID está en Xcode → Settings → Accounts → (tu Apple ID) → Team."
-  echo "  Si no lo sabes, deja vacío y elígelo luego en Xcode (Signing & Capabilities)."
+  echo "  Your Team ID is in Xcode → Settings → Accounts → (your Apple ID) → Team."
+  echo "  If you don't know it, leave it empty and pick it later in Xcode (Signing & Capabilities)."
   read -r -p "  Team ID: " TEAM
-  read -r -p "  Una palabra tuya para el identificador (ej. tu nombre, sin espacios): " ME
-  ME="$(echo "${ME:-yo}" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
-  [ -z "$ME" ] && ME="yo"
+  read -r -p "  One word for your app identifier (e.g. your name, no spaces): " ME
+  ME="$(echo "${ME:-me}" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
+  [ -z "$ME" ] && ME="me"
   printf 'AIRCLAUDE_TEAM_ID = %s\nAIRCLAUDE_BUNDLE_ID = com.%s.airclaude\n' "$TEAM" "$ME" > ios/Local.xcconfig
 fi
 ok "ios/Local.xcconfig ($(grep BUNDLE ios/Local.xcconfig | cut -d= -f2 | xargs))"
 
-# 4. Proyecto de Xcode
+# 4. Xcode project
 echo ""
-echo "4/4 Generando el proyecto de Xcode…"
+echo "4/4 Generating the Xcode project…"
 (cd ios && xcodegen generate --quiet)
 ok "ios/AirClaude.xcodeproj"
 
 echo ""
-echo "🎉 Listo. Siguientes pasos:"
-echo "   1. open ios/AirClaude.xcodeproj  → conecta tu iPhone por cable → elige tu iPhone arriba → ▶"
-echo "   2. ./start.sh   (deja esa ventana abierta: es tu sesión de Claude)"
-echo "   3. En la app: ⚙️ → escribe Servidor, Puerto y Token que muestra start.sh → Conectar"
+echo "🎉 Done. Next steps:"
+echo "   1. open ios/AirClaude.xcodeproj  → plug in your iPhone → pick it at the top → ▶"
+echo "   2. ./start.sh   (keep that window open: it is your Claude session)"
+echo "   3. In the app: ⚙️ → enter the Server, Port and Token shown by start.sh → Connect"
 echo ""
