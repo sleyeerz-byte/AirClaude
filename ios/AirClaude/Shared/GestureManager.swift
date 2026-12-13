@@ -92,27 +92,62 @@ final class GestureManager: ObservableObject {
 
     /// High-quality output, no mic, owns Now Playing
     func enterIdle() {
-        guard isActive else { return }
+        guard isActive, !AudioSessionManager.shared.standby else { return }
         let session = AVAudioSession.sharedInstance()
         // Music playing in another app: mix with it (never interrupt it); it owns the gestures for now
         let shared = session.isOtherAudioPlaying
-        try? session.setCategory(.playback, mode: .default, options: shared ? [.mixWithOthers] : [])
+        // Coming back from listening/speaking: release the session first so ducked
+        // music goes back to full volume and paused music is told it can resume
+        if session.category != idleCategory || session.mode != .default || session.categoryOptions.contains(.duckOthers) {
+            silentPlayer?.stop()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        if shared {
+            sharedSince = Date()
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
+        if keepMicReady {
+            // Record-capable but no mic running: output stays high quality (A2DP), and iOS
+            // lets us turn the mic on later from the background (locked iPhone, double nod)
+            var options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker]
+            if shared { options.insert(.mixWithOthers) }
+            try? session.setCategory(.playAndRecord, mode: .default, options: options)
+        } else {
+            try? session.setCategory(.playback, mode: .default, options: shared ? [.mixWithOthers] : [])
+        }
         try? session.setActive(true)
         playSilence(ownNowPlaying: !shared)
     }
 
+    /// Keep the session record-capable while idle, so listening can start with the screen locked
+    var keepMicReady = false
+    private var idleCategory: AVAudioSession.Category { keepMicReady ? .playAndRecord : .playback }
+
     private var isIdleCategory: Bool {
-        AVAudioSession.sharedInstance().category == .playback
+        let s = AVAudioSession.sharedInstance()
+        return s.category == idleCategory && s.mode == .default
     }
+
+    private var sharedSince = Date.distantPast
+    private var freeChecks = 0
 
     private func reclaimIfFree() {
         guard isActive, isIdleCategory else { return }
         let session = AVAudioSession.sharedInstance()
         let mixing = session.categoryOptions.contains(.mixWithOthers)
         if mixing && !session.isOtherAudioPlaying {
-            enterIdle()          // music stopped: take the gestures back
-        } else if !(silentPlayer?.isPlaying ?? false) {
-            enterIdle()          // our loop was stopped (interruption): stay alive
+            // Music stopped: take the gestures back. Wait for two checks in a row and a
+            // few seconds after a turn, so a music app that is just resuming isn't cut off
+            freeChecks += 1
+            if freeChecks >= 2 && Date().timeIntervalSince(sharedSince) > 5 {
+                freeChecks = 0
+                enterIdle()
+            }
+        } else {
+            freeChecks = 0
+            if !(silentPlayer?.isPlaying ?? false) {
+                enterIdle()      // our loop was stopped (interruption): stay alive
+            }
         }
     }
 
@@ -140,29 +175,63 @@ final class GestureManager: ObservableObject {
 
     // MARK: - Feedback beeps
 
-    func beepStart() { play(&beepUp, freq: 880) }
-    func beepStop() { play(&beepDown, freq: 520) }
+    // Soft two-note chimes (bell-like: a few harmonics with an exponential decay)
+    // instead of plain sine beeps. Rising = "I'm listening", falling = "done".
+    func beepStart() { play(&beepUp, notes: [(659.25, 0), (987.77, 0.075)]) }   // E5 → B5
+    func beepStop() { play(&beepDown, notes: [(987.77, 0), (659.25, 0.075)]) }  // B5 → E5
 
-    private func play(_ player: inout AVAudioPlayer?, freq: Double) {
-        if player == nil { player = try? AVAudioPlayer(data: Self.wav(seconds: 0.12, frequency: freq)) }
+    private func play(_ player: inout AVAudioPlayer?, notes: [(freq: Double, at: Double)]) {
+        if player == nil {
+            player = try? AVAudioPlayer(data: Self.chime(notes))
+            player?.volume = 0.8
+        }
         player?.currentTime = 0
         player?.play()
+    }
+
+    private static func chime(_ notes: [(freq: Double, at: Double)]) -> Data {
+        let rate = 44100.0
+        let length = (notes.map(\.at).max() ?? 0) + 0.32
+        let n = Int(rate * length)
+        var buffer = [Double](repeating: 0, count: n)
+        for note in notes {
+            let start = Int(note.at * rate)
+            for i in start..<n {
+                let t = Double(i - start) / rate
+                let attack = min(1, t / 0.004)            // 4 ms: soft, no click
+                let decay = exp(-t / 0.09)                // short bell tail
+                let tone = sin(2 * .pi * note.freq * t)
+                    + 0.28 * sin(2 * .pi * note.freq * 2 * t) * exp(-t / 0.04)
+                    + 0.08 * sin(2 * .pi * note.freq * 3.01 * t) * exp(-t / 0.025)
+                buffer[i] += tone * attack * decay
+            }
+        }
+        // Fade the very end to silence and normalise to a gentle level
+        let peak = buffer.map(abs).max() ?? 1
+        let tail = Int(rate * 0.02)
+        let samples = buffer.enumerated().map { i, v -> Int16 in
+            let fadeOut = i > n - tail ? Double(n - i) / Double(tail) : 1
+            return Int16(v / peak * 11000 * fadeOut)
+        }
+        return wav(samples: samples, rate: Int(rate))
     }
 
     /// 16-bit mono PCM WAV in memory (frequency 0 = silence)
     private static func wav(seconds: Double, frequency: Double) -> Data {
         let rate = 22050
         let n = Int(Double(rate) * seconds)
-        var samples = Data(capacity: n * 2)
-        for i in 0..<n {
-            var v: Int16 = 0
-            if frequency > 0 {
-                let t = Double(i) / Double(rate)
-                let fade = min(1, min(Double(i), Double(n - i)) / 300) // avoid clicks
-                v = Int16(sin(2 * .pi * frequency * t) * 9000 * fade)
-            }
-            withUnsafeBytes(of: v.littleEndian) { samples.append(contentsOf: $0) }
+        let values = (0..<n).map { i -> Int16 in
+            guard frequency > 0 else { return 0 }
+            let t = Double(i) / Double(rate)
+            let fade = min(1, min(Double(i), Double(n - i)) / 300) // avoid clicks
+            return Int16(sin(2 * .pi * frequency * t) * 9000 * fade)
         }
+        return wav(samples: values, rate: rate)
+    }
+
+    private static func wav(samples values: [Int16], rate: Int) -> Data {
+        var samples = Data(capacity: values.count * 2)
+        for v in values { withUnsafeBytes(of: v.littleEndian) { samples.append(contentsOf: $0) } }
         var d = Data()
         func u32(_ x: UInt32) { withUnsafeBytes(of: x.littleEndian) { d.append(contentsOf: $0) } }
         func u16(_ x: UInt16) { withUnsafeBytes(of: x.littleEndian) { d.append(contentsOf: $0) } }

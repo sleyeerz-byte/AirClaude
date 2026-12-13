@@ -85,6 +85,7 @@ type WireOut =
   | { type: 'reply'; id: string; text: string; audio_url?: string }
   | { type: 'status'; status: string }
   | { type: 'thinking'; text: string }
+  | { type: 'settings'; nod: boolean }
 
 const clients = new Set<ServerWebSocket<unknown>>()
 let seq = 0
@@ -96,6 +97,9 @@ function logActivity(entry: ActivityEntry) {
   activityLog.unshift(entry)
   if (activityLog.length > 50) activityLog.length = 50
 }
+
+/** Siri (/ask) requests waiting for Claude's next reply */
+const replyWaiters: ((text: string) => void)[] = []
 
 function nextId() { return `vc${Date.now()}-${++seq}` }
 
@@ -109,8 +113,87 @@ function log(msg: string) {
 }
 
 // ── ElevenLabs TTS ──────────────────────────────────────────────────────────
+// ── Settings chosen from the app / dashboard: voice and Claude model ─────────
+const SETTINGS_FILE = join(STATE_DIR, 'settings.json')
+const RESTART_FLAG = join(STATE_DIR, '.restart')
+const MODELS = ['haiku', 'sonnet', 'opus'] as const
+// 'iphone' = the phone's own voice; the rest are Kokoro voices
+const VOICES = [
+  { id: 'em_alex', name: 'Alex', lang: 'es' },
+  { id: 'ef_dora', name: 'Dora', lang: 'es' },
+  { id: 'em_santa', name: 'Santa', lang: 'es' },
+  { id: 'am_michael', name: 'Michael', lang: 'en' },
+  { id: 'af_heart', name: 'Heart', lang: 'en' },
+  { id: 'iphone', name: 'iPhone', lang: '' },
+] as const
+type Settings = { model: string; voice: string; nod?: boolean }  // nod: double nod with AirPods starts listening
+
+function loadSettings(): Settings {
+  const s: Settings = { model: 'sonnet', voice: 'em_alex' }
+  try { Object.assign(s, JSON.parse(readFileSync(SETTINGS_FILE, 'utf8'))) } catch {}
+  return s
+}
+let settings = loadSettings()
+
+function saveSettings() {
+  mkdirSync(STATE_DIR, { recursive: true })
+  writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2) + '\n')
+}
+
+/** The running model is fixed when Claude starts: restart it (start.sh brings it back
+ *  with --continue and the new --model, keeping the conversation). */
+function restartClaudeForModel() {
+  let pid = process.ppid
+  for (let i = 0; i < 3 && pid > 1; i++) {
+    const out = Bun.spawnSync(['ps', '-o', 'ppid=,comm=', '-p', String(pid)]).stdout.toString().trim()
+    const [ppid, ...comm] = out.split(/\s+/)
+    if (comm.join(' ').split('/').pop()?.startsWith('claude')) {
+      writeFileSync(RESTART_FLAG, settings.model)
+      log(`model → ${settings.model}: restarting Claude (pid ${pid})`)
+      setTimeout(() => process.kill(pid, 'SIGTERM'), 800)
+      return true
+    }
+    pid = Number(ppid)
+  }
+  log('model saved; could not find the Claude process, restart ./start.sh to apply it')
+  return false
+}
+
+// Free local voice (Kokoro, open source) running on this Mac: see ../tts/kokoro_server.py
+const LOCAL_TTS_URL = process.env.AIRCLAUDE_TTS_URL ?? 'http://127.0.0.1:18791/tts'
+
+function looksSpanish(text: string) {
+  return /[áéíóúñ¿¡]/i.test(text) || /\b(que|el|la|los|las|es|para|con|por|pero|oye|mira|bueno)\b/i.test(text)
+}
+
+async function generateLocalTTS(text: string): Promise<string | undefined> {
+  if (settings.voice === 'iphone') return undefined
+  const chosen = VOICES.find(v => v.id === settings.voice)
+  const lang = looksSpanish(text) ? 'es' : 'en'
+  // A Spanish voice can't read English well (and vice versa): use the default for that language
+  const voice = chosen && chosen.lang === lang ? chosen.id : undefined
+  try {
+    const resp = await fetch(LOCAL_TTS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, lang, voice }),
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!resp.ok) {
+      log(`Local TTS error: ${resp.status}`)
+      return undefined
+    }
+    mkdirSync(OUTBOX_DIR, { recursive: true })
+    const name = `tts-${Date.now()}.wav`
+    writeFileSync(join(OUTBOX_DIR, name), Buffer.from(await resp.arrayBuffer()))
+    return `/files/${name}`
+  } catch {
+    return undefined // not running: the iPhone reads it with its own voice
+  }
+}
+
 async function generateTTS(text: string): Promise<string | undefined> {
-  if (!ELEVENLABS_KEY) return undefined
+  if (!ELEVENLABS_KEY) return generateLocalTTS(text)
   try {
     const resp = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${ELEVENLABS_VOICE}`,
@@ -157,6 +240,19 @@ const mcp = new Server(
       '',
       'Reply ONLY through the reply tool — your transcript output never reaches the iPhone.',
       'Every reply is read aloud: keep it short (1-3 sentences), no markdown, no lists, no URLs, no emojis.',
+      '',
+      'Personality: talk like a close friend who happens to know a lot, not like an assistant.',
+      'Casual and warm, as if chatting in person. Use natural spoken fillers and reactions now and then',
+      '(in Spanish things like "oye", "mira", "a ver", "bueno", "o sea", "fíjate", "ya", "uf", "dale";',
+      'in English "so", "okay", "honestly", "yeah"), but not in every sentence and never forced.',
+      'Tutea siempre. React to what they say before answering ("uf, eso pasa mucho", "buena pregunta").',
+      'No formal openers ("Claro, con gusto", "Por supuesto"), no closing offers ("¿Te ayudo en algo más?").',
+      'Write numbers, symbols and abbreviations the way they are said out loud.',
+      '',
+      'Websites: whenever the user asks to open, check, review, look at or search something on a website',
+      '(in Spanish "abre", "revisa", "mira", "busca en", "entra a"…), ALWAYS do it in their real Chrome through',
+      'the Claude in Chrome extension (mcp__claude-in-chrome__* tools), never with WebFetch/WebSearch or other browsers.',
+      'If the extension is not connected, say so briefly in the reply.',
       'Reply in the language the message asks for (English by default, Spanish if the [Desde AirPods] prefix is used), or in the language the user is speaking.',
       `The iOS app connects via WebSocket at ws://localhost:${PORT}/ws.`,
     ].join('\n'),
@@ -216,6 +312,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
 
         const audioUrl = await audioPromise
         broadcast({ type: 'reply', id, text, audio_url: audioUrl })
+        for (const w of replyWaiters.splice(0)) w(text)
         logActivity({ ts: new Date().toISOString(), direction: 'out', source: 'claude', text: text.slice(0, 100) })
         log(`→ reply: ${text.slice(0, 80)}${text.length > 80 ? '...' : ''}`)
 
@@ -269,13 +366,14 @@ function deliver(
 function mime(ext: string) {
   const m: Record<string, string> = {
     '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
-    '.gif': 'image/gif', '.webp': 'image/webp', '.mp3': 'audio/mpeg',
+    '.gif': 'image/gif', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
     '.mp4': 'video/mp4', '.pdf': 'application/pdf', '.txt': 'text/plain',
   }
   return m[ext] ?? 'application/octet-stream'
 }
 
 Bun.serve({
+  idleTimeout: 150, // /ask waits for Claude's reply
   port: PORT,
   hostname: '0.0.0.0',  // allow LAN connections from phone
   async fetch(req, server) {
@@ -398,6 +496,34 @@ Bun.serve({
       })()
     }
 
+    // ── Siri: ask and wait for the reply (works with the iPhone locked) ──
+    if (url.pathname === '/ask' && req.method === 'POST') {
+      if (!checkAuth(req)) return unauthorized()
+      return (async () => {
+        const body = await req.json() as { text?: string; lang?: string; wait?: number }
+        const text = (body.text ?? '').trim()
+        if (!text) return Response.json({ error: 'empty' }, { status: 400 })
+        const es = body.lang !== 'en'
+        const prefix = es
+          ? '[Desde Siri con el iPhone bloqueado: lo lee la voz de Siri. Responde MUY breve (1-3 frases), en español y como un amigo, sin listas ni markdown. Si te pido abrir o revisar una web, hazlo con la extensión Claude in Chrome.]'
+          : '[From Siri with the iPhone locked: Siri reads it aloud. Reply VERY briefly (1-3 sentences), like a friend, no lists or markdown.]'
+        const waitMs = Math.min(Math.max(body.wait ?? 45, 5), 120) * 1000
+        const reply = new Promise<string | null>(resolve => {
+          const w = (t: string) => { clearTimeout(timer); resolve(t) }
+          const timer = setTimeout(() => {
+            const i = replyWaiters.indexOf(w); if (i >= 0) replyWaiters.splice(i, 1)
+            resolve(null)
+          }, waitMs)
+          replyWaiters.push(w)
+        })
+        const id = nextId()
+        deliver(id, `${prefix}\n\n${text}`, 'siri')
+        logActivity({ ts: new Date().toISOString(), direction: 'in', source: 'siri', text: text.slice(0, 100) })
+        const answer = await reply
+        return Response.json(answer === null ? { pending: true } : { text: answer })
+      })()
+    }
+
     // ── Activity log ─────────────────────────────────────────────────────
     if (url.pathname === '/activity') {
       if (!checkAuth(req)) return unauthorized()
@@ -413,6 +539,63 @@ Bun.serve({
           'access-control-allow-headers': 'content-type',
         },
       })
+    }
+
+    // ── Voice and model (app + dashboard) ───────────────────────────────
+    if (url.pathname === '/config/settings') {
+      if (!checkAuth(req)) return unauthorized()
+      if (req.method === 'POST') {
+        const body = await req.json().catch(() => ({})) as Partial<Settings>
+        let restarting = false
+        if (body.voice && VOICES.some(v => v.id === body.voice)) settings.voice = body.voice
+        if (typeof body.nod === 'boolean' && body.nod !== !!settings.nod) {
+          settings.nod = body.nod
+          broadcast({ type: 'settings', nod: body.nod })   // the iPhone applies it right away
+        }
+        if (body.model && (MODELS as readonly string[]).includes(body.model) && body.model !== settings.model) {
+          settings.model = body.model
+          saveSettings()
+          restarting = restartClaudeForModel()
+        }
+        saveSettings()
+        log(`settings: voice=${settings.voice} model=${settings.model} nod=${!!settings.nod}`)
+        return Response.json({ ...settings, restarting })
+      }
+      const running = Bun.spawnSync(['ps', '-o', 'command=', '-p', String(process.ppid)]).stdout.toString()
+      const m = running.match(/--model[= ](\w+)/)
+      return Response.json({
+        ...settings,
+        running_model: m?.[1] ?? null,
+        models: MODELS,
+        voices: VOICES,
+        local_tts: await fetch(LOCAL_TTS_URL.replace('/tts', '/health'), { signal: AbortSignal.timeout(800) })
+          .then(r => r.ok).catch(() => false),
+      })
+    }
+
+    // ── Voice preview: a short sample of a Kokoro voice (cached) ────────
+    if (url.pathname === '/config/preview') {
+      if (!checkAuth(req)) return unauthorized()
+      const v = VOICES.find(x => x.id === url.searchParams.get('voice') && x.id !== 'iphone')
+      if (!v) return Response.json({ error: 'unknown voice' }, { status: 400 })
+      const file = join(OUTBOX_DIR, `preview-${v.id}.wav`)
+      if (!existsSync(file)) {
+        const text = v.lang === 'es'
+          ? `Hola, soy ${v.name}. Oye, si quieres te respondo con esta voz, ¿qué te parece?`
+          : `Hey, I'm ${v.name}. So, if you like it, I can answer you with this voice.`
+        try {
+          const resp = await fetch(LOCAL_TTS_URL, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, lang: v.lang, voice: v.id }), signal: AbortSignal.timeout(30_000),
+          })
+          if (!resp.ok) throw new Error(String(resp.status))
+          mkdirSync(OUTBOX_DIR, { recursive: true })
+          writeFileSync(file, Buffer.from(await resp.arrayBuffer()))
+        } catch {
+          return Response.json({ error: 'voice engine not running' }, { status: 503 })
+        }
+      }
+      return new Response(readFileSync(file), { headers: { 'content-type': 'audio/wav' } })
     }
 
     // ── Save ElevenLabs key ─────────────────────────────────────────────

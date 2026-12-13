@@ -35,12 +35,16 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>AirClaude pausa y reanuda Apple Music mientras hablas con Claude, y reconoce el doble apretón de los AirPods aunque esté sonando música.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>AirClaude connects to your Claude session on your Mac.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>AirClaude usa el movimiento de tus AirPods para que puedas asentir dos veces y empezar a hablar con Claude.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AirClaude uses the microphone (on your AirPods) so you can talk to Claude.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

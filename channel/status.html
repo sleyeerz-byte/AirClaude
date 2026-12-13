@@ -52,6 +52,11 @@
   .btn:hover { border-color: var(--accent); color: var(--accent2); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #1a0f0a; font-weight: 650; }
   .btn.primary:hover { background: var(--accent2); color: #1a0f0a; }
+  .seg { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 4px; }
+  .seg .btn { padding: 9px 14px; }
+  .seg .btn.on { background: var(--accent); border-color: var(--accent); color: #1a0f0a; font-weight: 650; }
+  .seg .btn small { display: block; font-size: 11px; font-weight: 500; opacity: .75; }
+  .lbl { color: var(--muted); font-size: 13px; margin-top: 14px; }
   .row-end { display: flex; justify-content: flex-end; margin-top: 16px; gap: 8px; flex-wrap: wrap; }
 
   ol.steps { list-style: none; counter-reset: s; }
@@ -215,6 +220,18 @@
   </section>
 
   <section class="card">
+    <h2><span class="n">★</span><span class="en">Voice and model</span><span class="es">Voz y modelo</span></h2>
+    <p class="sub"><span class="en">Also in the app, under ⚙️. Changing the model restarts Claude on the Mac (a few seconds) and keeps the conversation.</span><span class="es">También en la app, en ⚙️. Cambiar el modelo reinicia Claude en el Mac (unos segundos) y mantiene la conversación.</span></p>
+    <div class="lbl"><span class="en">Claude model</span><span class="es">Modelo de Claude</span></div>
+    <div class="seg" id="models"></div>
+    <div class="lbl"><span class="en">Voice</span><span class="es">Voz</span></div>
+    <div class="seg" id="voices"></div>
+    <div class="lbl"><span class="en">Start talking with AirPods</span><span class="es">Empezar a hablar con los AirPods</span></div>
+    <div class="seg" id="nod"></div>
+    <div class="msg" id="settings-status"></div>
+  </section>
+
+  <section class="card">
     <h2><span class="n">5</span><span class="en">Premium voice</span><span class="es">Voz premium</span> <span style="color:var(--faint);font-weight:500;font-size:14px"><span class="en">(optional)</span><span class="es">(opcional)</span></span></h2>
     <p class="sub"><span class="en">With an <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">ElevenLabs</a> key, Claude answers in a very natural voice. Without one, the iPhone voice is used, which works even offline.</span><span class="es">Con una clave de <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noopener">ElevenLabs</a>, Claude te responde con una voz muy natural. Sin clave se usa la voz del iPhone, que funciona incluso sin red.</span></p>
     <div class="inline">
@@ -258,13 +275,13 @@ function setLang(l) {
   $('b-en').classList.toggle('on', l === 'en'); $('b-es').classList.toggle('on', l === 'es');
   $('eleven-key').placeholder = t('Paste your ElevenLabs key', 'Pega tu clave de ElevenLabs');
   document.querySelectorAll('[data-en]').forEach(function (b) { b.textContent = t(b.dataset.en, b.dataset.es); });
-  renderNet(); renderHealth();
+  renderNet(); renderHealth(); renderSettings();
 }
 function $(id) { return document.getElementById(id); }
 $('port').textContent = location.port || '18790';
 
 fetch('/token').then(function (r) { return r.json(); }).then(function (d) {
-  if (d.token) { TOKEN = d.token; $('token').textContent = d.token; }
+  if (d.token) { TOKEN = d.token; $('token').textContent = d.token; loadSettings(); }
   else { $('token').textContent = t('Open this page on the Mac (localhost)', 'Abre esta página en el Mac (localhost)'); $('token').classList.add('show'); }
 }).catch(function () {});
 
@@ -314,6 +331,47 @@ function reveal(btn) {
   var show = !els[0].classList.contains('show');
   els.forEach(function (e) { e.classList.toggle('show', show); });
   btn.textContent = show ? t('🙈 Hide', '🙈 Ocultar') : t('👁 Show', '👁 Mostrar');
+}
+var SET = null;
+var MODEL_INFO = {
+  haiku: ['Haiku', 'fastest', 'más rápido'],
+  sonnet: ['Sonnet', 'balanced · default', 'equilibrado · predeterminado'],
+  opus: ['Opus', 'smartest, slower', 'más listo, más lento'],
+};
+function loadSettings() {
+  fetch('/config/settings', { headers: { 'Authorization': 'Bearer ' + TOKEN } })
+    .then(function (r) { return r.json(); }).then(function (d) { SET = d; renderSettings(); })
+    .catch(function () { $('settings-status').textContent = t('Restart ./start.sh to enable this.', 'Reinicia ./start.sh para activar esto.'); });
+}
+function renderSettings() {
+  if (!SET || !SET.models) return;
+  $('models').innerHTML = SET.models.map(function (m) {
+    var i = MODEL_INFO[m] || [m, '', ''];
+    return '<button class="btn' + (m === SET.model ? ' on' : '') + '" onclick="saveSetting({model:\'' + m + '\'})">' + i[0] + '<small>' + t(i[1], i[2]) + '</small></button>';
+  }).join('');
+  $('voices').innerHTML = SET.voices.map(function (v) {
+    var sub = v.id === 'iphone' ? t('robotic, offline', 'robótica, sin red') : (v.lang === 'es' ? t('Spanish', 'español') : t('English', 'inglés'));
+    return '<button class="btn' + (v.id === SET.voice ? ' on' : '') + '" onclick="saveSetting({voice:\'' + v.id + '\'})">' + v.name + '<small>' + sub + '</small></button>';
+  }).join('');
+  $('nod').innerHTML = [[false, t('Double press only', 'Solo doble apretón'), t('press the stem twice', 'aprieta la patilla dos veces')],
+                        [true, t('Double press + nod twice', 'Doble apretón + asentir 2 veces'), t('yes-yes with your head, beep and it listens', 'sí-sí con la cabeza, pitido y te escucha')]]
+    .map(function (o) {
+      return '<button class="btn' + (!!SET.nod === o[0] ? ' on' : '') + '" onclick="saveSetting({nod:' + o[0] + '})">' + o[1] + '<small>' + o[2] + '</small></button>';
+    }).join('');
+  var st = $('settings-status');
+  if (!SET.local_tts && SET.voice !== 'iphone') { st.textContent = t('⚠️ The Kokoro voice is not running: restart ./start.sh.', '⚠️ La voz Kokoro no está corriendo: reinicia ./start.sh.'); st.style.color = 'var(--warn)'; }
+  else if (SET.running_model && SET.running_model !== SET.model) { st.textContent = t('Running: ', 'Corriendo ahora: ') + SET.running_model; st.style.color = 'var(--muted)'; }
+  else { st.textContent = ''; }
+}
+function saveSetting(change) {
+  fetch('/config/settings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN }, body: JSON.stringify(change) })
+    .then(function (r) { return r.json(); }).then(function (d) {
+      SET.model = d.model; SET.voice = d.voice; SET.nod = d.nod; renderSettings();
+      var st = $('settings-status');
+      if (d.restarting) { st.textContent = t('🔁 Restarting Claude with ', '🔁 Reiniciando Claude con ') + d.model + '…'; st.style.color = 'var(--accent2)';
+        setTimeout(function () { location.reload(); }, 9000); }
+      else { st.textContent = t('✅ Saved.', '✅ Guardado.'); st.style.color = 'var(--ok)'; }
+    }).catch(function (e) { $('settings-status').textContent = '❌ ' + e.message; });
 }
 function saveElevenKey() {
   var key = $('eleven-key').value.trim(), s = $('eleven-status');

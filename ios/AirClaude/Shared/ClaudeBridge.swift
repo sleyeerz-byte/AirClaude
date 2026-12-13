@@ -20,6 +20,7 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
 
     // Callbacks
     var onReply: ((String, String?) -> Void)?    // (text, audioURL?)
+    var onSettings: (([String: Any]) -> Void)?   // settings changed on the Mac (dashboard)
     var onStatus: ((String) -> Void)?
     var onThinking: ((String) -> Void)?
     var onDisconnect: (() -> Void)?
@@ -187,6 +188,9 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
                 }
                 print("[Bridge] Reply: \(replyText.prefix(80))...")
                 self.onReply?(replyText, fullAudioUrl)
+
+            case "settings":
+                self.onSettings?(json)
 
             case "thinking":
                 let thinkText = json["text"] as? String ?? ""

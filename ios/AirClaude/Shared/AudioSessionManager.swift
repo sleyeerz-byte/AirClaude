@@ -9,7 +9,40 @@ class AudioSessionManager {
     }
 
     /// Configure for voice chat with Bluetooth mic support (Meta Ray-Ban glasses)
+    /// Pocket mode: the iPhone mic stays on (muted for us) so listening can start with the
+    /// iPhone locked or another app in front. iOS never lets a background app *turn on* the mic,
+    /// only keep using it. While on, the session is never reconfigured.
+    private(set) var standby = false
+
+    /// airPods=false: A2DP output, iPhone mic (music stays high quality while waiting).
+    /// airPods=true: AirPods mic (Bluetooth HFP) while you speak; audio drops to call quality.
+    /// mixWithOthers: music/Instagram don't interrupt us (an interruption would stop the mic for good)
+    func configureForStandby(airPods: Bool = false) throws {
+        let session = AVAudioSession.sharedInstance()
+        var options: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers]
+        if airPods { options.insert(.allowBluetooth) }
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
+        try session.setActive(true)
+        let wanted: AVAudioSession.Port = airPods ? .bluetoothHFP : .builtInMic
+        if let port = session.availableInputs?.first(where: { $0.portType == wanted }) {
+            try? session.setPreferredInput(port)
+        } else if airPods {
+            throw NSError(domain: "AudioSession", code: -4,
+                          userInfo: [NSLocalizedDescriptionKey: "AirPods mic not available"])
+        }
+        standby = true
+    }
+
+    var currentInputName: String {
+        AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "none"
+    }
+
+    func endStandby() {
+        standby = false
+    }
+
     func configureForVoiceChat() throws {
+        if standby { return }
         let session = AVAudioSession.sharedInstance()
 
         // .allowBluetooth = HFP (Hands-Free Profile) — enables Bluetooth MIC INPUT
@@ -19,12 +52,23 @@ class AudioSessionManager {
         try session.setCategory(
             .playAndRecord,
             mode: .voiceChat,
-            options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+            // .duckOthers: music from another app keeps playing, just quieter, instead of
+            // being interrupted (and maybe never resuming)
+            options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP, .duckOthers]
         )
         try session.setActive(true)
 
         // If Ray-Ban glasses are connected via Bluetooth, prefer their mic
         routeToBluetoothMicIfAvailable()
+    }
+
+    /// Playback for Claude's spoken answer: good quality (A2DP, not call quality),
+    /// music from another app ducks under it instead of stopping
+    func configureForSpeaking() {
+        if standby { return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setActive(true)
     }
 
     /// Route audio input to Bluetooth mic (glasses) if available

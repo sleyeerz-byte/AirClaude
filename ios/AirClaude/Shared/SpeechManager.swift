@@ -91,9 +91,7 @@ class AudioDataPlayer: NSObject, AVAudioPlayerDelegate {
         self.completion = completion
 
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try session.setActive(true)
+            AudioSessionManager.shared.configureForSpeaking()
 
             player = try AVAudioPlayer(data: data)
             player?.delegate = self
@@ -140,7 +138,7 @@ class SpeechManager: NSObject, ObservableObject {
     }
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine = AVAudioEngine()
 
     // TTS — ElevenLabs (direct REST, no package)
     private var elevenLabsClient: ElevenLabsTTSClient?
@@ -153,6 +151,8 @@ class SpeechManager: NSObject, ObservableObject {
     private var silenceTimer: Timer?
     private var pauseThreshold: TimeInterval = 1.5
     var onSpeechPause: ((String) -> Void)?
+    /// Recognition stopped by itself (audio taken by Siri, another app, an error…)
+    var onListeningFailed: ((String) -> Void)?
     var onSpeechFinished: (() -> Void)?
 
     override init() {
@@ -193,7 +193,88 @@ class SpeechManager: NSObject, ObservableObject {
 
     // MARK: - STT (Apple Speech — on-device)
 
+    /// Pocket mode: run the iPhone mic continuously; buffers are dropped unless we're listening
+    private(set) var standbyRunning = false
+
+    /// Listen through the AirPods mic (clearer than the iPhone mic in a pocket)
+    var preferAirPodsMic = true
+    private var onAirPodsMic = false
+
+    func startStandby() throws {
+        stopListening()
+        stopStandby()
+        try AudioSessionManager.shared.configureForStandby()
+        try startStandbyEngine()
+        standbyRunning = true
+    }
+
+    /// Moves the running mic to another input without ever leaving the recording state
+    /// (iOS lets a background app keep the mic, but not turn it on from scratch)
+    private func moveStandby(toAirPods airPods: Bool) -> Bool {
+        do {
+            try AudioSessionManager.shared.configureForStandby(airPods: airPods)
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+            try startStandbyEngine()
+            onAirPodsMic = airPods
+            print("[Speech] Standby mic moved to \(AudioSessionManager.shared.currentInputName)")
+            return true
+        } catch {
+            print("[Speech] Could not move standby mic (airPods=\(airPods)): \(error)")
+            return false
+        }
+    }
+
+    private func startStandbyEngine() throws {
+        audioEngine = AVAudioEngine()
+        let input = audioEngine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        print("[Speech] Standby mic: \(format.channelCount) ch, \(format.sampleRate) Hz")
+        guard format.channelCount > 0 else {
+            throw NSError(domain: "SpeechManager", code: -2,
+                          userInfo: [NSLocalizedDescriptionKey: "Standby mic has no input"])
+        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+            self?.recognitionRequest?.append(buffer)
+        }
+        audioEngine.prepare()
+        try audioEngine.start()
+    }
+
+    func stopStandby() {
+        guard standbyRunning else { return }
+        standbyRunning = false
+        onAirPodsMic = false
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        AudioSessionManager.shared.endStandby()
+    }
+
+    /// The engine dies on interruptions (calls, Siri); restarting it only works in the foreground
+    var standbyAlive: Bool { standbyRunning && audioEngine.isRunning }
+
+    /// Names the recognizer gets wrong without a hint ("Claude" → "clavo")
+    static let hintWords = ["Claude", "Claude Code", "extensión de Claude", "Chrome", "Gmail",
+                            "Google Calendar", "Google Drive", "YouTube", "WhatsApp", "Instagram",
+                            "Spotify", "Apple Music", "Notion", "Figma", "Shopify", "AirPods", "Mac"]
+
     func startListening() throws {
+        if standbyRunning {
+            if isSpeaking { stopSpeaking() }
+            guard audioEngine.isRunning else {
+                throw NSError(domain: "SpeechManager", code: -3,
+                              userInfo: [NSLocalizedDescriptionKey: "Standby mic stopped"])
+            }
+            if preferAirPodsMic && !onAirPodsMic && !moveStandby(toAirPods: true) {
+                // Couldn't switch: make sure the iPhone mic is still running and use it
+                if !audioEngine.isRunning && !moveStandby(toAirPods: false) {
+                    throw NSError(domain: "SpeechManager", code: -3,
+                                  userInfo: [NSLocalizedDescriptionKey: "Standby mic stopped"])
+                }
+            }
+            startRecognition()
+            return
+        }
         // Stop any current speech first, then wait for audio session to settle
         if isSpeaking {
             stopSpeaking()
@@ -203,17 +284,22 @@ class SpeechManager: NSObject, ObservableObject {
         stopListening()
 
         // Reconfigure audio session for recording
-        try? AudioSessionManager.shared.configureForVoiceChat()
+        do { try AudioSessionManager.shared.configureForVoiceChat() }
+        catch { print("[Speech] Audio session error: \(error)") }
 
         // Reset audio engine to pick up current route (iPhone mic vs Bluetooth)
-        audioEngine.reset()
+        // A fresh engine every time: one created while the session was playback-only
+        // (gesture idle, music) keeps a 0-channel input even after switching to the mic
+        audioEngine = AVAudioEngine()
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
+        request.taskHint = .dictation
+        request.contextualStrings = Self.hintWords
 
         if speechRecognizer?.supportsOnDeviceRecognition == true {
-            request.requiresOnDeviceRecognition = true
+            request.requiresOnDeviceRecognition = false
         }
 
         recognitionRequest = request
@@ -224,6 +310,7 @@ class SpeechManager: NSObject, ObservableObject {
         let recordingFormat = inputNode.outputFormat(forBus: 0)
 
         // Guard against zero-channel format (happens during route transitions)
+        print("[Speech] Input format: \(recordingFormat.channelCount) ch, \(recordingFormat.sampleRate) Hz")
         guard recordingFormat.channelCount > 0, recordingFormat.sampleRate > 0 else {
             throw NSError(domain: "SpeechManager", code: -1,
                          userInfo: [NSLocalizedDescriptionKey: L("The microphone isn't ready, try again", "El micrófono no está listo, inténtalo de nuevo")])
@@ -235,6 +322,20 @@ class SpeechManager: NSObject, ObservableObject {
 
         audioEngine.prepare()
         try audioEngine.start()
+        startRecognition(request)
+    }
+
+    private func startRecognition(_ existing: SFSpeechAudioBufferRecognitionRequest? = nil) {
+        let request: SFSpeechAudioBufferRecognitionRequest
+        if let existing { request = existing } else {
+            request = SFSpeechAudioBufferRecognitionRequest()
+            request.shouldReportPartialResults = true
+            request.addsPunctuation = true
+            request.taskHint = .dictation
+        request.contextualStrings = Self.hintWords
+            if speechRecognizer?.supportsOnDeviceRecognition == true { request.requiresOnDeviceRecognition = false }
+            recognitionRequest = request
+        }
 
         recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, error in
             Task { @MainActor in
@@ -244,7 +345,11 @@ class SpeechManager: NSObject, ObservableObject {
                     self.resetSilenceTimer()
                     if result.isFinal { self.handleFinalResult() }
                 }
-                if error != nil { self.stopListening() }
+                if let error, self.isListening {
+                    print("[Speech] Recognition stopped: \(error.localizedDescription)")
+                    self.stopListening()
+                    self.onListeningFailed?(error.localizedDescription)
+                }
             }
         }
 
@@ -255,13 +360,22 @@ class SpeechManager: NSObject, ObservableObject {
     func stopListening() {
         silenceTimer?.invalidate()
         silenceTimer = nil
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        if !standbyRunning {
+            audioEngine.stop()
+            audioEngine.inputNode.removeTap(onBus: 0)
+        }
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
         isListening = false
+        // Back to the iPhone mic so music and the answer sound in full quality
+        if standbyRunning && onAirPodsMic {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.standbyRunning, self.onAirPodsMic, !self.isListening else { return }
+                _ = self.moveStandby(toAirPods: false)
+            }
+        }
     }
 
     private func resetSilenceTimer() {
@@ -321,6 +435,8 @@ class SpeechManager: NSObject, ObservableObject {
                     completion()
                     return
                 }
+                // Silenced (head shake) while the audio was downloading
+                guard self.isSpeaking else { completion(); return }
                 print("[Speech] Playing remote audio: \(data.count) bytes from \(url.lastPathComponent)")
                 AudioDataPlayer.shared.play(data: data) { [weak self] in
                     Task { @MainActor in
@@ -376,6 +492,8 @@ class SpeechManager: NSObject, ObservableObject {
             utterance.voice = premiumVoice
         }
 
+        // Leave the recording (call quality) session before speaking
+        AudioSessionManager.shared.configureForSpeaking()
         appleSynthesizer.speak(utterance)
     }
 

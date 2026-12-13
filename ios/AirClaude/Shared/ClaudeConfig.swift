@@ -17,6 +17,8 @@ struct ClaudeConfig: Codable {
     var gestureActivation: Bool = false
     /// Which gesture: next / previous / playPause (GestureManager.Gesture raw value)
     var gestureTrigger: String = "next"
+    /// Double nod with the AirPods starts listening (gesture mode)
+    var nodActivation: Bool = false
 
     var baseURL: URL {
         URL(string: "http://\(gatewayHost):\(gatewayPort)")!
@@ -74,5 +76,6 @@ extension ClaudeConfig {
         lastFrameSource = try c.decodeIfPresent(String.self, forKey: .lastFrameSource) ?? lastFrameSource
         gestureActivation = try c.decodeIfPresent(Bool.self, forKey: .gestureActivation) ?? gestureActivation
         gestureTrigger = try c.decodeIfPresent(String.self, forKey: .gestureTrigger) ?? gestureTrigger
+        nodActivation = try c.decodeIfPresent(Bool.self, forKey: .nodActivation) ?? nodActivation
     }
 }

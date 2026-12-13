@@ -25,5 +25,38 @@ else
 fi
 echo ""
 
-# -i: no idle sleep; -s: no sleep while plugged in
-exec caffeinate -is claude --dangerously-load-development-channels "server:airclaude"
+# Natural free voice (Kokoro, open source) on this Mac; without it the iPhone uses its own voice
+if [ -f tts/models/kokoro-v1.0.onnx ] && command -v uv >/dev/null; then
+  if ! curl -s -m 1 http://127.0.0.1:18791/health >/dev/null; then
+    nohup uv run --quiet tts/kokoro_server.py > "$HOME/.claude/channels/airclaude/tts.log" 2>&1 &
+    echo "🗣  Kokoro voice starting (log: ~/.claude/channels/airclaude/tts.log)"
+  else
+    echo "🗣  Kokoro voice already running"
+  fi
+fi
+
+# -i: no idle sleep; -s: no sleep while plugged in (for as long as this script runs)
+caffeinate -is -w $$ &
+
+# Claude model, chosen from the app or the dashboard (haiku / sonnet / opus; default sonnet).
+# Changing it there restarts Claude here with --continue, so the conversation carries on.
+STATE="$HOME/.claude/channels/airclaude"
+model() {
+  /usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("model","sonnet"))' \
+    "$STATE/settings.json" 2>/dev/null || echo sonnet
+}
+
+CONTINUE=""
+while true; do
+  MODEL=$(model)
+  echo "🤖 Claude model: $MODEL"
+  claude $CONTINUE --model "$MODEL" --dangerously-load-development-channels "server:airclaude"
+  if [ -f "$STATE/.restart" ]; then
+    rm -f "$STATE/.restart"
+    CONTINUE="--continue"
+    echo ""
+    echo "🔁 Switching model, reopening Claude…"
+    continue
+  fi
+  break
+done

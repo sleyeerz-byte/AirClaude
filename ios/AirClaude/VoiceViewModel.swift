@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import AVFoundation
+import UIKit
 
 enum VoiceState {
     case disconnected, idle, listening, thinking, speaking
@@ -20,13 +21,17 @@ enum VoiceState {
 /// Connects to the AirClaude channel server running next to Claude Code on your Mac.
 @MainActor
 final class VoiceViewModel: ObservableObject {
+    /// One instance for the screen and for Siri / Shortcuts / Action button
+    static let shared = VoiceViewModel()
+
     @Published var config: ClaudeConfig {
         didSet {
             bridge.updateConfig(config)
             speech.setPauseThreshold(config.speechPauseThreshold)
             config.save()
             if oldValue.gestureActivation != config.gestureActivation
-                || oldValue.gestureTrigger != config.gestureTrigger {
+                || oldValue.gestureTrigger != config.gestureTrigger
+                || oldValue.nodActivation != config.nodActivation {
                 applyActivationMode()
             }
         }
@@ -39,14 +44,25 @@ final class VoiceViewModel: ObservableObject {
         }
     }
     @Published var state: VoiceState = .disconnected
+    @Published var nodStatus: HeadGestureManager.Status = .off
+    let nod = HeadGestureManager()
     @Published var transcript: [TranscriptMessage] = []
     @Published var liveText = ""
     @Published var isConnected = false
     @Published var networkAvailable = true
+    /// Something the user should see (missing permission, mic not ready…)
+    @Published var problem: Problem?
+
+    struct Problem: Equatable {
+        enum Action { case openAppSettings }
+        let text: String
+        var action: Action? = nil
+    }
 
     let bridge: ClaudeBridge
     let speech = SpeechManager()
     let gestures = GestureManager()
+    let music = MusicCoordinator()
 
     private var cancellables = Set<AnyCancellable>()
     private var waitingReply = false
@@ -55,6 +71,9 @@ final class VoiceViewModel: ObservableObject {
     private var wantsListening = false
     private var watchdog: Timer?
     private var wakeArmedUntil: Date?
+    private var listenStartedAt = Date.distantPast
+    private var listenRetries = 0
+    private var musicGuard: Timer?
 
     var gestureMode: Bool { config.gestureActivation }
 
@@ -86,14 +105,53 @@ final class VoiceViewModel: ObservableObject {
         bridge.onDisconnect = { [weak self] in
             Task { @MainActor in self?.state = .disconnected }
         }
+        speech.onListeningFailed = { [weak self] reason in
+            Task { @MainActor in self?.listeningCut(reason) }
+        }
         speech.onSpeechPause = { [weak self] text in
             Task { @MainActor in self?.heard(text) }
         }
         gestures.onTrigger = { [weak self] in self?.handleGesture() }
+        nod.onStatus = { [weak self] in self?.nodStatus = $0 }
+        bridge.onSettings = { [weak self] json in
+            Task { @MainActor in
+                if let on = json["nod"] as? Bool { self?.setNodActivation(on, sync: false) }
+            }
+        }
+        nod.onDoubleNod = { [weak self] in
+            guard let self, self.gestureMode, !self.speech.isListening, !self.speech.isSpeaking, !self.waitingReply else { return }
+            print("[Nod] Double nod: start listening")
+            self.handleGesture()
+        }
+        // Shake the head ("no"): Claude stops talking (or stops listening)
+        nod.onShake = { [weak self] in
+            guard let self, self.gestureMode else { return }
+            if self.state == .speaking || self.speech.isSpeaking {
+                print("[Shake] Stop talking")
+                self.speech.stopSpeaking()
+                self.state = .idle
+                self.gestures.beepStop()
+                self.resumeAfterTurn()
+            } else if self.state == .listening {
+                print("[Shake] Cancel listening")
+                self.speech.stopListening()
+                self.gestures.beepStop()
+                self.state = .idle
+                self.resumeAfterTurn()
+            }
+        }
+        // Apple Music playing: the double press skips the song; MusicCoordinator undoes it and calls us
+        music.onSkipGesture = { [weak self] in self?.handleGesture() }
 
         NotificationCenter.default.publisher(for: .audioInterruptionBegan)
             .sink { [weak self] _ in
                 guard let self else { return }
+                print("[AirClaude] Audio interruption began (state: \(self.state))")
+                if self.state == .listening {
+                    self.speech.stopListening()
+                    self.listeningCut("audio interruption")
+                    return
+                }
                 self.speech.stopListening()
                 self.speech.stopSpeaking()
                 if self.state != .thinking { self.state = .idle }
@@ -101,6 +159,45 @@ final class VoiceViewModel: ObservableObject {
             .store(in: &cancellables)
 
         applyActivationMode()
+    }
+
+    // MARK: - Permissions
+
+    /// Microphone + speech recognition. Without speech recognition the mic starts and stops at once.
+    func requestPermissions() async {
+        let speechOK = await speech.requestAuthorization()
+        let micOK = await AVAudioApplication.requestRecordPermission()
+        if !speechOK || !micOK {
+            problem = Problem(
+                text: L("AirClaude needs Microphone and Speech Recognition access to hear you.",
+                        "AirClaude necesita permiso de Micrófono y Reconocimiento de voz para escucharte."),
+                action: .openAppSettings)
+        } else if problem?.action == .openAppSettings {
+            problem = nil
+        }
+    }
+
+    private func flash(_ text: String) {
+        let p = Problem(text: text)
+        problem = p
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.problem == p { self?.problem = nil }
+        }
+    }
+
+    // MARK: - Chat
+
+    /// Typed message from the chat box
+    func sendTyped(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !waitingReply else { return }
+        if speech.isListening { speech.stopListening() }
+        if speech.isSpeaking { speech.stopSpeaking() }
+        ask(t)
+    }
+
+    func clearChat() {
+        transcript.removeAll()
     }
 
     // MARK: - Connection
@@ -122,15 +219,117 @@ final class VoiceViewModel: ObservableObject {
 
     // MARK: - Activation
 
+    // MARK: Pocket mode (mic kept on so a nod works with the iPhone locked or in another app)
+
+    private var activeObserver: NSObjectProtocol?
+
+    // Battery: the standby mic and head tracking switch off by themselves when they can't be
+    // useful (no Mac connection, e.g. on a flight; AirPods out; Low Power Mode). iOS won't let us
+    // turn the mic back on from the background, so they come back when you open AirClaude.
+    private var pocketWatch: Timer?
+    private var pocketAsleep = false
+    private var disconnectedSince: Date?
+    private var noAirPodsSince: Date?
+
+    private var pocketSleepReason: String? {
+        let now = Date()
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return "Low Power Mode" }
+        if isConnected { disconnectedSince = nil } else if disconnectedSince == nil { disconnectedSince = now }
+        if let d = disconnectedSince, now.timeIntervalSince(d) > 90 { return "no Mac connection" }
+        let ports: [AVAudioSession.Port] = [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+        let airPods = AVAudioSession.sharedInstance().currentRoute.outputs.contains { ports.contains($0.portType) }
+        if airPods { noAirPodsSince = nil } else if noAirPodsSince == nil { noAirPodsSince = now }
+        if let d = noAirPodsSince, now.timeIntervalSince(d) > 30 { return "AirPods not connected" }
+        return nil
+    }
+
+    private func checkPocket() {
+        guard gestureMode, config.nodActivation, !speech.isListening, !speech.isSpeaking, !waitingReply else { return }
+        if let reason = pocketSleepReason {
+            guard !pocketAsleep else { return }
+            pocketAsleep = true
+            print("[AirClaude] Pocket mode asleep (\(reason)): mic and head tracking off")
+            stopPocketMic()
+            nod.stop()
+        } else if pocketAsleep {
+            // Try to wake up; from the background iOS may refuse the mic until the app is opened
+            print("[AirClaude] Pocket mode waking up")
+            pocketAsleep = false
+            nod.start()
+            startPocketMic()
+        }
+    }
+
+    private func startPocketMic() {
+        guard !speech.isListening, !speech.isSpeaking else { return }
+        if pocketWatch == nil {
+            pocketWatch = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.checkPocket() }
+            }
+        }
+        if let reason = pocketSleepReason, ProcessInfo.processInfo.isLowPowerModeEnabled || reason != "no Mac connection" {
+            pocketAsleep = true
+            nod.stop()
+            print("[AirClaude] Pocket mode not started (\(reason))")
+            return
+        }
+        do {
+            try speech.startStandby()
+            pocketAsleep = false
+            print("[AirClaude] Pocket mic on")
+        } catch {
+            pocketAsleep = true   // retried when the app comes to the front
+            print("[AirClaude] Pocket mic failed: \(error)")
+        }
+        if activeObserver == nil {
+            // Calls or Siri stop the mic; it can only be turned back on with the app in front
+            activeObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.gestureMode, self.config.nodActivation,
+                          !self.speech.standbyAlive, !self.speech.isListening, !self.speech.isSpeaking,
+                          !self.waitingReply else { return }
+                    print("[AirClaude] Pocket mic restarting (app in front)")
+                    self.disconnectedSince = nil   // give the Mac time to reconnect
+                    self.noAirPodsSince = nil
+                    self.nod.start()
+                    self.startPocketMic()
+                }
+            }
+        }
+    }
+
+    private func stopPocketMic() {
+        if !config.nodActivation || !gestureMode { pocketWatch?.invalidate(); pocketWatch = nil }
+        guard speech.standbyRunning else { return }
+        speech.stopStandby()
+        gestures.enterIdle()
+        print("[AirClaude] Pocket mic off")
+    }
+
+    /// Double nod on/off. It only works in gesture mode, so turning it on switches to it.
+    func setNodActivation(_ on: Bool, sync: Bool = true) {
+        var c = config
+        c.nodActivation = on
+        if on { c.gestureActivation = true }
+        if c.nodActivation != config.nodActivation || c.gestureActivation != config.gestureActivation { config = c }
+        if sync { MacSettingsStore.shared.saveNod(on) }
+    }
+
     func applyActivationMode() {
         if gestureMode {
             gestures.trigger = GestureManager.Gesture(rawValue: config.gestureTrigger) ?? .next
+            music.detectSkips = gestures.trigger == .next
+            music.start()
             wantsListening = false
             if speech.isListening { speech.stopListening(); state = .idle }
             gestures.start()
             gestures.enterIdle()
+            if config.nodActivation { nod.start(); startPocketMic() } else { nod.stop(); stopPocketMic() }
         } else {
             gestures.stop()
+            nod.stop()
+            stopPocketMic()
             try? AudioSessionManager.shared.configureForVoiceChat()
             if isConnected { startListening() }
         }
@@ -151,7 +350,18 @@ final class VoiceViewModel: ObservableObject {
         }
     }
 
-    func handleGesture() {
+    /// From Siri, Shortcuts or the Action button: works while music plays,
+    /// when the AirPods gesture goes to the music app instead
+    func talkFromShortcut() {
+        guard gestureMode else {
+            if !speech.isListening { startListening() }
+            return
+        }
+        print("[AirClaude] Started from Siri / Shortcut")
+        handleGesture(startDelay: 1.5)   // let Siri finish and release the audio first
+    }
+
+    func handleGesture(startDelay: Double = 0.25) {
         guard gestureMode else { return }
         if speech.isListening {
             let text = speech.transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -164,8 +374,10 @@ final class VoiceViewModel: ObservableObject {
         } else if waitingReply {
             gestures.beepStop()
         } else {
+            music.pauseForClaude()
+            listenRetries = 4
             gestures.beepStart()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + startDelay) { [weak self] in
                 guard let self else { return }
                 self.startListening()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -188,15 +400,74 @@ final class VoiceViewModel: ObservableObject {
         do {
             try speech.startListening()
             state = .listening
+            listenStartedAt = Date()
+            print("[AirClaude] Listening started")
+            if gestureMode { guardMusicWhileListening() }
         } catch {
-            print("[AirClaude] Mic error: \(error)")
+            print("[AirClaude] Mic error: \(error), retries left: \(listenRetries)")
+            if gestureMode && listenRetries > 0 {
+                // Siri (or a call) is still holding the mic: wait and try again
+                listenRetries -= 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    guard let self, !self.speech.isListening, self.state != .thinking,
+                          self.state != .speaking else { return }
+                    self.music.pauseForClaude()
+                    self.startListening()
+                }
+                return
+            }
+            flash(L("The microphone isn't ready. Try again.", "El micrófono no está listo. Inténtalo otra vez."))
+            if gestureMode { gestures.beepStop() }
+            state = isConnected ? .idle : .disconnected
+            if gestureMode { resumeAfterTurn() }
+        }
+    }
+
+    /// Listening stopped by itself right after starting (typically Siri handing the audio
+    /// back and resuming the music): try again instead of giving up
+    private func listeningCut(_ reason: String) {
+        guard state == .listening else { return }
+        let early = Date().timeIntervalSince(listenStartedAt) < 4
+        print("[AirClaude] Listening cut (\(reason)), early: \(early), retries left: \(listenRetries)")
+        if gestureMode && early && listenRetries > 0 {
+            listenRetries -= 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, self.state == .listening, !self.speech.isListening else { return }
+                self.music.pauseForClaude()
+                self.startListening()
+            }
+            return
+        }
+        if gestureMode { gestures.beepStop() }
+        state = isConnected ? .idle : .disconnected
+        resumeAfterTurn()
+    }
+
+    /// Siri resumes the music a moment after handing over: keep it paused while we listen
+    private func guardMusicWhileListening() {
+        musicGuard?.invalidate()
+        var ticks = 0
+        musicGuard = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] t in
+            Task { @MainActor in
+                guard let self else { t.invalidate(); return }
+                ticks += 1
+                if self.state != .listening || ticks > 15 { t.invalidate(); return }
+                self.music.pauseForClaude()
+            }
         }
     }
 
     private func resumeAfterTurn() {
         if gestureMode {
             if state != .thinking { state = isConnected ? .idle : .disconnected }
-            gestures.enterIdle()
+            if state != .thinking && !waitingReply && music.resumeAfterClaude() {
+                // Let Apple Music start first, so we mix with it instead of cutting it
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                    self?.gestures.enterIdle()
+                }
+            } else {
+                gestures.enterIdle()
+            }
         } else if wantsListening || isConnected {
             startListening()
         }
@@ -263,12 +534,16 @@ final class VoiceViewModel: ObservableObject {
         send(text)
     }
 
+    /// Music came back while Claude was thinking: pause it again just for the answer
+    private var musicBackWhileThinking = false
+
     private func send(_ text: String) {
         waitingReply = true
         state = .thinking
+        musicWhileThinking()
         let payload = L(
-            "[From AirPods: voice only, no camera. Reply briefly in English; it is read aloud.]",
-            "[Desde AirPods: solo voz, sin cámara. Responde breve y en español; se lee en voz alta.]"
+            "[From AirPods: voice only, no camera. Reply briefly in English, like a friend would (casual, natural fillers); it is read aloud. The message is a speech-to-text transcript and may contain misheard words: infer what I meant from context (e.g. \"cloud\", \"clod\" usually mean \"Claude\"; \"the Claude extension\" is Claude in Chrome). Only ask if it's truly unclear. If I ask you to open, check or search something on a website, always do it with the Claude in Chrome extension in my Chrome.]",
+            "[Desde AirPods: solo voz, sin cámara. Responde breve, en español y como un amigo (con muletillas naturales, tuteando); se lee en voz alta. El mensaje es una transcripción de voz y puede traer palabras mal entendidas: deduce lo que quise decir por el contexto (p. ej. «clavo», «clau», «cloud» o «clod» suelen ser «Claude»; «la extensión de Claude» es Claude en Chrome; nombres propios pueden venir deformados). Pregunta solo si de verdad no se entiende. Si te pido abrir, revisar o buscar algo en una web, hazlo siempre con la extensión Claude in Chrome en mi Chrome.]"
         ) + "\n\n\(text)"
         bridge.sendMessage(text: payload, source: "airpods") { [weak self] _ in
             guard let self, self.waitingReply else { return }
@@ -303,13 +578,37 @@ final class VoiceViewModel: ObservableObject {
         replyTimeout?.cancel()
         transcript.append(TranscriptMessage(role: .assistant, text: text))
         state = .speaking
-        if let audioUrl, let url = URL(string: audioUrl) {
-            speech.playRemoteAudio(url: url) { [weak self] in
-                Task { @MainActor in self?.afterSpeaking() }
+        let speak = { [weak self] in
+            guard let self, self.state == .speaking else { return }
+            if let audioUrl, let url = URL(string: audioUrl) {
+                self.speech.playRemoteAudio(url: url) { [weak self] in
+                    Task { @MainActor in self?.afterSpeaking() }
+                }
+            } else {
+                self.speech.speak(text)
+                self.whenSpeechEnds { [weak self] in self?.afterSpeaking() }
             }
+        }
+        if musicBackWhileThinking {
+            musicBackWhileThinking = false
+            music.pauseForClaude()
+            // Let the music fade out before the answer starts
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { speak() }
         } else {
-            speech.speak(text)
-            whenSpeechEnds { [weak self] in self?.afterSpeaking() }
+            speak()
+        }
+    }
+
+    /// Claude can take a while: give the music back while we wait for the answer
+    private func musicWhileThinking() {
+        musicBackWhileThinking = false
+        guard gestureMode, music.resumeAfterClaude() else { return }
+        musicBackWhileThinking = true
+        print("[Music] Resumed while Claude thinks")
+        // Let Apple Music start first, so we mix with it instead of cutting it
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self, self.state == .thinking else { return }
+            self.gestures.enterIdle()
         }
     }
 

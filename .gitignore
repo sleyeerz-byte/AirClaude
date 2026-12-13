@@ -11,3 +11,4 @@ DerivedData/
 build/
 xcuserdata/
 *.xcuserstate
+tts/models/
