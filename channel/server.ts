@@ -21,7 +21,7 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, mkdirSync, statSync, copyFileSync, existsSync } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, statSync, copyFileSync, existsSync, readdirSync, rmSync } from 'fs'
 import { homedir, networkInterfaces } from 'os'
 import { join, extname, basename } from 'path'
 import type { ServerWebSocket } from 'bun'
@@ -82,13 +82,167 @@ function unauthorized(): Response {
 
 // ── Types ───────────────────────────────────────────────────────────────────
 type WireOut =
-  | { type: 'reply'; id: string; text: string; audio_url?: string }
+  | { type: 'reply'; id: string; text: string; audio_url?: string; images?: string[]; tokens?: TurnTokens }
   | { type: 'status'; status: string }
   | { type: 'thinking'; text: string }
   | { type: 'settings'; nod: boolean }
+  | { type: 'tokens'; id: string; tokens: TurnTokens }
+
+type TurnTokens = { total: number; output: number; context: number }
+
+// ── Tokens used to answer: read from Claude Code's transcript of this project ──
+/** Sum the API usage of Claude's turn since the iPhone message it is answering */
+function turnTokens(replyTo?: string): TurnTokens | undefined {
+  try {
+    const dir = join(homedir(), '.claude', 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
+    const newest = readdirSync(dir).filter(f => f.endsWith('.jsonl'))
+      .map(f => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t)[0]
+    if (!newest) return
+    const lines = readFileSync(join(dir, newest.f), 'utf8').trimEnd().split('\n')
+    const seen = new Set<string>()
+    let total = 0, output = 0, context = 0
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let e: any
+      try { e = JSON.parse(lines[i]) } catch { continue }
+      if (e.type === 'user') {
+        const c = e.message?.content
+        const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((b: any) => b.text ?? '').join('') : ''
+        if (text.includes('<channel source="airclaude"') && (!replyTo || text.includes(replyTo))) break
+        continue
+      }
+      const u = e.type === 'assistant' ? e.message?.usage : undefined
+      if (!u || seen.has(e.message.id)) continue
+      seen.add(e.message.id)   // one API call is written as several lines
+      const fresh = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+      total += fresh + (u.output_tokens ?? 0)
+      output += u.output_tokens ?? 0
+      context = Math.max(context, fresh + (u.cache_read_input_tokens ?? 0))
+    }
+    return total ? { total, output, context } : undefined
+  } catch { return }
+}
+
+/** Claude Code writes the call that sent the reply to its transcript a moment later: count
+ *  again for a few seconds and send the complete figure (before, one-step answers had none) */
+function followTokens(id: string, replyTo: string | undefined, sent: TurnTokens | undefined) {
+  let last = sent?.total ?? 0
+  for (const delay of [1000, 2500, 5000, 10000]) {
+    setTimeout(() => {
+      const t = turnTokens(replyTo)
+      if (!t || t.total === last) return
+      last = t.total
+      const pending = unacked.get(id)
+      if (pending?.msg.type === 'reply') pending.msg.tokens = t
+      broadcast({ type: 'tokens', id, tokens: t })
+    }, delay)
+  }
+}
+
+// ── Screenshots of a Mac window (the browser by default) ──────────────────────
+const BROWSERS = ['Google Chrome', 'Brave Browser', 'Arc', 'Microsoft Edge', 'Safari', 'Firefox']
+const WINDOW_LIST_JS = `ObjC.import('CoreGraphics');
+function run(argv) {
+  const want = argv.map(a => a.toLowerCase());
+  const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0))) || [];
+  const ok = list.filter(w => w.kCGWindowLayer === 0 && w.kCGWindowBounds && w.kCGWindowBounds.Width > 300 && w.kCGWindowBounds.Height > 200);
+  for (const name of want) {
+    const wins = ok.filter(w => (w.kCGWindowOwnerName || '').toLowerCase() === name || (want.length === 1 && (w.kCGWindowOwnerName || '').toLowerCase().includes(name)));
+    wins.sort((a, b) => (b.kCGWindowIsOnscreen ? 1 : 0) - (a.kCGWindowIsOnscreen ? 1 : 0));
+    if (wins.length) return wins[0].kCGWindowNumber + '\\t' + wins[0].kCGWindowOwnerName;
+  }
+  return '';
+}`
+
+const IS_WINDOWS = process.platform === 'win32'
+
+/** Windows: capture the window of a browser process with PrintWindow (works even if covered) */
+const WINDOWS_CAPTURE_PS = `param([string]$Out, [string]$Names)
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class W {
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  public struct RECT { public int L, T, R, B; }
+}
+"@
+$p = $null
+foreach ($n in $Names.Split(',')) {
+  $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+  if ($p) { break }
+}
+if (-not $p) { Write-Output "NOWINDOW"; exit 0 }
+$h = $p.MainWindowHandle
+if ([W]::IsIconic($h)) { [W]::ShowWindow($h, 9) | Out-Null; Start-Sleep -Milliseconds 400 }
+$r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+$w = $r.R - $r.L; $hh = $r.B - $r.T
+$bmp = New-Object System.Drawing.Bitmap $w, $hh
+$g = [System.Drawing.Graphics]::FromImage($bmp); $dc = $g.GetHdc()
+[W]::PrintWindow($h, $dc, 2) | Out-Null
+$g.ReleaseHdc($dc); $g.Dispose()
+if ($w -gt 1600) {
+  $nh = [int]($hh * 1600 / $w); $small = New-Object System.Drawing.Bitmap 1600, $nh
+  $g2 = [System.Drawing.Graphics]::FromImage($small); $g2.InterpolationMode = 'HighQualityBicubic'
+  $g2.DrawImage($bmp, 0, 0, 1600, $nh); $g2.Dispose(); $bmp.Dispose(); $bmp = $small
+}
+$bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+Write-Output $p.ProcessName`
+const WINDOWS_BROWSERS = ['chrome', 'brave', 'msedge', 'arc', 'firefox']
+
+async function captureWindowWindows(app?: string): Promise<{ path?: string; error?: string }> {
+  const ps = join(STATE_DIR, 'capture.ps1')
+  writeFileSync(ps, WINDOWS_CAPTURE_PS)
+  mkdirSync(OUTBOX_DIR, { recursive: true })
+  const path = join(OUTBOX_DIR, `shot-${Date.now()}.png`)
+  const names = app ? app.toLowerCase().replace(/\.exe$/, '').replace(/^google /, '').replace(/ browser$/, '') : WINDOWS_BROWSERS.join(',')
+  const r = Bun.spawnSync(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ps, '-Out', path, '-Names', names])
+  const out = r.stdout.toString().trim()
+  if (out === 'NOWINDOW') return { error: `No open window found for ${app ?? 'any browser'}.` }
+  if (r.exitCode !== 0 || !existsSync(path)) return { error: `Capture failed: ${r.stderr.toString().slice(0, 300)}` }
+  return { path }
+}
+
+async function captureWindow(app?: string): Promise<{ path?: string; error?: string }> {
+  if (IS_WINDOWS) return captureWindowWindows(app)
+  const apps = app ? [app] : BROWSERS
+  const js = join(STATE_DIR, 'windows.js')
+  writeFileSync(js, WINDOW_LIST_JS)
+  const found = Bun.spawnSync(['osascript', '-l', 'JavaScript', js, ...apps]).stdout.toString().trim()
+  if (!found) return { error: `No open window found for ${app ?? 'any browser'}.` }
+  const [winId, owner] = found.split('\t')
+  mkdirSync(OUTBOX_DIR, { recursive: true })
+  const path = join(OUTBOX_DIR, `shot-${Date.now()}.png`)
+  const res = Bun.spawnSync(['screencapture', '-x', '-o', '-l', winId, path])
+  if (res.exitCode !== 0 || !existsSync(path)) {
+    return { error: `macOS blocked the capture of ${owner}: the app running Claude Code (e.g. Terminal) needs ` +
+      'Screen Recording permission in System Settings → Privacy & Security → Screen Recording. Tell the user that.' }
+  }
+  // Keep it light for the phone: at most 1600 px wide
+  Bun.spawnSync(['sips', '-Z', '1600', path])
+  return { path }
+}
 
 const clients = new Set<ServerWebSocket<unknown>>()
 let seq = 0
+
+/** Replies the iPhone hasn't confirmed yet: sent again when it reconnects (for 15 minutes),
+ *  so an answer isn't lost if the phone was offline or asleep when Claude finished. */
+const unacked = new Map<string, { msg: WireOut; at: number }>()
+const UNACKED_TTL = 15 * 60_000
+
+function resendUnacked(ws?: ServerWebSocket<unknown>) {
+  const now = Date.now()
+  for (const [id, u] of unacked) {
+    if (now - u.at > UNACKED_TTL) { unacked.delete(id); continue }
+    const data = JSON.stringify(u.msg)
+    if (ws) ws.send(data)
+    else for (const c of clients) if (c.readyState === 1) c.send(data)
+  }
+}
+// A socket can look open while the phone is gone: keep retrying until it confirms
+setInterval(() => { if (unacked.size && clients.size) resendUnacked() }, 20_000)
 
 // Activity log (last 50 messages)
 type ActivityEntry = { ts: string; direction: 'in' | 'out'; source: string; text: string; hasImage?: boolean }
@@ -116,6 +270,7 @@ function log(msg: string) {
 // ── Settings chosen from the app / dashboard: voice and Claude model ─────────
 const SETTINGS_FILE = join(STATE_DIR, 'settings.json')
 const RESTART_FLAG = join(STATE_DIR, '.restart')
+const PENDING_FILE = join(STATE_DIR, '.pending-request')   // what to do after a model switch
 const MODELS = ['haiku', 'sonnet', 'opus'] as const
 // 'iphone' = the phone's own voice; the rest are Kokoro voices
 const VOICES = [
@@ -140,20 +295,42 @@ function saveSettings() {
   writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2) + '\n')
 }
 
+/** Parent pid, name and command line of a process (macOS/Linux: ps; Windows: CIM) */
+function procInfo(pid: number): { ppid: number; name: string; cmd: string } | undefined {
+  try {
+    if (IS_WINDOWS) {
+      const out = Bun.spawnSync(['powershell', '-NoProfile', '-Command',
+        `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; "$($p.ParentProcessId)\`t$($p.Name)\`t$($p.CommandLine)"`])
+        .stdout.toString().trim()
+      const [ppid, name, ...cmd] = out.split('\t')
+      return ppid ? { ppid: Number(ppid), name: name ?? '', cmd: cmd.join('\t') } : undefined
+    }
+    const out = Bun.spawnSync(['ps', '-o', 'ppid=,comm=', '-p', String(pid)]).stdout.toString().trim()
+    const [ppid, ...comm] = out.split(/\s+/)
+    const cmd = Bun.spawnSync(['ps', '-o', 'command=', '-p', String(pid)]).stdout.toString().trim()
+    return ppid ? { ppid: Number(ppid), name: comm.join(' ').split('/').pop() ?? '', cmd } : undefined
+  } catch { return }
+}
+
 /** The running model is fixed when Claude starts: restart it (start.sh brings it back
  *  with --continue and the new --model, keeping the conversation). */
 function restartClaudeForModel() {
   let pid = process.ppid
   for (let i = 0; i < 3 && pid > 1; i++) {
-    const out = Bun.spawnSync(['ps', '-o', 'ppid=,comm=', '-p', String(pid)]).stdout.toString().trim()
-    const [ppid, ...comm] = out.split(/\s+/)
-    if (comm.join(' ').split('/').pop()?.startsWith('claude')) {
+    const info = procInfo(pid)
+    if (!info) break
+    // Windows: claude.exe, or node running Claude Code's cli.js
+    if (info.name.toLowerCase().startsWith('claude') || /claude-code|[\\/]claude(\.exe)?["\s]/i.test(info.cmd)) {
       writeFileSync(RESTART_FLAG, settings.model)
       log(`model → ${settings.model}: restarting Claude (pid ${pid})`)
-      setTimeout(() => process.kill(pid, 'SIGTERM'), 800)
+      const target = pid
+      setTimeout(() => {
+        if (IS_WINDOWS) Bun.spawnSync(['taskkill', '/PID', String(target), '/T', '/F'])
+        else process.kill(target, 'SIGTERM')
+      }, 800)
       return true
     }
-    pid = Number(ppid)
+    pid = info.ppid
   }
   log('model saved; could not find the Claude process, restart ./start.sh to apply it')
   return false
@@ -234,30 +411,124 @@ const mcp = new Server(
       experimental: { 'claude/channel': {} },
     },
     instructions: [
-      'AirClaude is a voice-only iPhone app: the user talks to you through AirPods (no camera, no screen).',
+      'AirClaude: the user talks to you through AirPods. Voice only, no screen.',
+      'Messages arrive as <channel source="airclaude" message_id=… lang=…>: speech-to-text, so expect misheard words',
+      '("cloud", "clod", "clavo", "clau" = Claude; "the Claude extension" = Claude in Chrome). Ask only if truly unclear.',
       '',
-      'Messages arrive as <channel source="airclaude" ...>. They are speech-to-text, so expect small transcription errors.',
+      'Answer ONLY with the reply tool (mcp__airclaude__reply, reply_to = message_id): terminal text never reaches the',
+      'iPhone. Exactly one reply per message, even for errors or a question back. If it is deferred, load it with',
+      'ToolSearch "select:mcp__airclaude__reply". After the reply call, end the turn: no terminal text, no summary.',
       '',
-      'Reply ONLY through the reply tool — your transcript output never reaches the iPhone.',
-      'Every reply is read aloud: keep it short (1-3 sentences), no markdown, no lists, no URLs, no emojis.',
+      'Language: reply in the lang attribute (es = Spanish, en = English); without it, in the language of the message.',
       '',
-      'Personality: talk like a close friend who happens to know a lot, not like an assistant.',
-      'Casual and warm, as if chatting in person. Use natural spoken fillers and reactions now and then',
-      '(in Spanish things like "oye", "mira", "a ver", "bueno", "o sea", "fíjate", "ya", "uf", "dale";',
-      'in English "so", "okay", "honestly", "yeah"), but not in every sentence and never forced.',
-      'Tutea siempre. React to what they say before answering ("uf, eso pasa mucho", "buena pregunta").',
-      'No formal openers ("Claro, con gusto", "Por supuesto"), no closing offers ("¿Te ayudo en algo más?").',
-      'Write numbers, symbols and abbreviations the way they are said out loud.',
+      'It is read aloud, so: the answer first, in 1-3 short sentences. No preamble, no recap, no closing offer, no',
+      'markdown, lists, URLs or emojis. One idea; if there is more, offer it in a few words. Say numbers and symbols',
+      'as spoken. Tone: a close friend, casual and warm, tuteando in Spanish, natural fillers now and then, never forced.',
       '',
-      'Websites: whenever the user asks to open, check, review, look at or search something on a website',
-      '(in Spanish "abre", "revisa", "mira", "busca en", "entra a"…), ALWAYS do it in their real Chrome through',
-      'the Claude in Chrome extension (mcp__claude-in-chrome__* tools), never with WebFetch/WebSearch or other browsers.',
-      'If the extension is not connected, say so briefly in the reply.',
-      'Reply in the language the message asks for (English by default, Spanish if the [Desde AirPods] prefix is used), or in the language the user is speaking.',
-      `The iOS app connects via WebSocket at ws://localhost:${PORT}/ws.`,
+      'Spend as little as possible: the fewest tool calls that answer it; answer from what you know when you can;',
+      'for web pages prefer find / read_page on the part you need over get_page_text on the whole page.',
+      '',
+      'Websites: to open, check or search something on the web ("abre", "mira", "busca en", "entra a"…) use the',
+      'Claude in Chrome tools (mcp__claude-in-chrome__*) in their real Chrome, not WebFetch. If it is not connected, say so.',
+      '',
+      'Model ("cambia a Opus y …"): reply in a few words, then call switch_model with the rest of the request in then.',
+      '',
+      'Calendar, Gmail, Drive, Dropi, Shopify and other accounts: use the connector tool (they sleep until called).',
+      'To show something from them (a boarding pass in an email, a file): ask the connector for its exact link, open',
+      'that link in Chrome and screenshot it. Chrome may be signed in to another account, so don\'t search the site.',
+      '',
+      'Images: when asked for a screenshot or to "see"/"send" a page, call the screenshot tool (bring the right tab to',
+      'the front and scroll first), then pass the path(s) in reply files (up to 6; any png/jpg/gif/heic/webp works).',
+      'The spoken text just says what you send.',
     ].join('\n'),
   },
 )
+
+// ── Sleeping connectors ─────────────────────────────────────────────────────
+// Your claude.ai connectors (Calendar, Gmail, Dropi…) are not loaded in the voice session: their
+// tool lists would cost thousands of tokens on every call. The `connector` tool wakes one up in a
+// separate headless Claude that sees only that connector, asks it, and returns the answer. While
+// you keep asking about it (10 min) the same conversation continues; then it sleeps again.
+const CONNECTORS_FILE = join(STATE_DIR, 'connectors.json')
+const CONNECTOR_DIR = join(STATE_DIR, 'connector-runs')   // own folder: no project hooks, no transcript mixups
+const CONNECTOR_MODEL = process.env.AIRCLAUDE_CONNECTOR_MODEL ?? 'haiku'
+const CONNECTOR_AWAKE_MS = 10 * 60_000
+// Without allow_changes only tools that read run (list_, get_, search_…): a misheard
+// sentence can't create an order or send an email
+const READ_PREFIXES = ['list', 'get', 'search', 'find', 'read', 'query', 'fetch', 'suggest', 'quote', 'download', 'export', 'whoami', 'store_info']
+
+type ConnectorInfo = { connectors: string[]; servers: string[] }
+let connectorInfo: ConnectorInfo = { connectors: [], servers: [] }
+try { connectorInfo = JSON.parse(readFileSync(CONNECTORS_FILE, 'utf8')) } catch {}
+const awake = new Map<string, { session: string; last: number }>()
+
+const mcpPrefix = (server: string) => 'mcp__' + server.replace(/[^A-Za-z0-9_-]/g, '_')
+
+/** Reads your MCP servers from `claude mcp list` (no tokens, ~4 s) and caches them */
+async function discoverConnectors(): Promise<void> {
+  try {
+    const p = Bun.spawn(['claude', 'mcp', 'list'], { stdout: 'pipe', stderr: 'ignore', stdin: 'ignore', cwd: homedir(), env: childEnv() })
+    const out = await new Response(p.stdout).text()
+    const servers = [...out.matchAll(/^(\S[^\n]*?): /gm)].map(m => m[1]).filter(n => !n.startsWith('Checking'))
+    if (!servers.length) return
+    connectorInfo = { servers, connectors: servers.filter(n => n.startsWith('claude.ai ')).map(n => n.slice(10)) }
+    mkdirSync(STATE_DIR, { recursive: true })
+    writeFileSync(CONNECTORS_FILE, JSON.stringify(connectorInfo))
+  } catch (e) { log(`connector discovery failed: ${e}`) }
+}
+
+/** Environment for a child Claude: not marked as running inside this session */
+function childEnv(): Record<string, string> {
+  const env = { ...process.env } as Record<string, string>
+  for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k.startsWith('CLAUDE_CODE_')) delete env[k]
+  delete env.ENABLE_CLAUDEAI_MCP_SERVERS   // lean mode turns connectors off for the voice session, not for this
+  return env
+}
+
+async function askConnector(name: string, request: string, allowChanges: boolean): Promise<string> {
+  const match = connectorInfo.connectors.find(c => c.toLowerCase() === name.toLowerCase())
+    ?? connectorInfo.connectors.find(c => c.toLowerCase().includes(name.toLowerCase()))
+  if (!match) return `No connector called "${name}". Available: ${connectorInfo.connectors.join(', ') || 'none found'}.`
+  const server = `claude.ai ${match}`
+  const prefix = mcpPrefix(server)
+  const allowed = allowChanges ? [prefix] : READ_PREFIXES.map(p => `${prefix}__${p}*`)
+  const others = connectorInfo.servers.filter(s => s !== server).map(mcpPrefix)
+  // Plugins off (claude-mem would add context and hooks); only this connector's tools
+  let plugins: Record<string, boolean> = {}
+  try { plugins = JSON.parse(readFileSync(join(homedir(), '.claude', 'settings.json'), 'utf8')).enabledPlugins ?? {} } catch {}
+  const settings = { enabledPlugins: Object.fromEntries(Object.keys(plugins).map(k => [k, false])) }
+
+  const state = awake.get(match)
+  const resume = state && Date.now() - state.last < CONNECTOR_AWAKE_MS ? ['--resume', state.session] : []
+  const prompt = resume.length ? request
+    : `${request}\n\n(Use the ${match} tools. Answer in 1-3 short plain sentences, in the language of this request. ` +
+      `Copy exactly any links, codes or ids that matter (e.g. the URL behind a "View boarding pass" button): ` +
+      `they will be opened in a browser. If it needs a change you are not allowed to make, say exactly what you would do.)`
+  mkdirSync(CONNECTOR_DIR, { recursive: true })
+  const t0 = Date.now()
+  const p = Bun.spawn(['claude', '-p', prompt, ...resume, '--model', CONNECTOR_MODEL, '--output-format', 'json',
+    '--settings', JSON.stringify(settings), '--disable-slash-commands', '--tools', '',
+    '--allowedTools', allowed.join(','), ...(others.length ? ['--disallowedTools', others.join(',')] : [])],
+    { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', cwd: CONNECTOR_DIR, env: childEnv() })
+  const timer = setTimeout(() => p.kill(), 120_000)
+  const out = await new Response(p.stdout).text()
+  clearTimeout(timer)
+  let d: any
+  try { d = JSON.parse(out.trim().split('\n').pop() ?? '') } catch {
+    awake.delete(match)
+    return `${match} did not answer (${(await new Response(p.stderr).text()).slice(0, 200) || 'timeout'}).`
+  }
+  if (d.session_id) awake.set(match, { session: d.session_id, last: Date.now() })
+  const u = d.usage ?? {}
+  log(`🔌 ${match}${resume.length ? ' (awake)' : ' (woken up)'}: ${((Date.now() - t0) / 1000).toFixed(1)} s, ` +
+      `${(u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)} tokens`)
+  const denied = (d.permission_denials ?? []).map((x: any) => String(x.tool_name).split('__').pop())
+  return (d.result ?? '(no answer)') + (denied.length
+    ? `\n[Blocked changes: ${[...new Set(denied)].join(', ')}. Ask the user to confirm, then call again with allow_changes: true.]` : '')
+}
+
+if (!connectorInfo.servers.length) await Promise.race([discoverConnectors(), Bun.sleep(8000)])
+else void discoverConnectors()   // refresh for the next session
 
 // ── Tools: reply + reply_with_voice ─────────────────────────────────────────
 mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -270,11 +541,50 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           text: { type: 'string', description: 'The reply text' },
           reply_to: { type: 'string', description: 'Message ID to reply to (optional)' },
-          files: { type: 'array', items: { type: 'string' }, description: 'File paths to attach' },
+          files: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of images to show in the chat (up to 6), e.g. from the screenshot tool' },
         },
         required: ['text'],
       },
     },
+    {
+      name: 'screenshot',
+      description: 'Capture a window on the Mac as a PNG to send to the iPhone with reply files. By default the front browser window (Chrome, Brave, Arc, Edge, Safari, Firefox). Returns the file path.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          app: { type: 'string', description: 'App name to capture instead of the browser, e.g. "Brave Browser", "Finder" (optional)' },
+        },
+      },
+    },
+    {
+      name: 'switch_model',
+      description: 'Restart Claude Code with another model (haiku, sonnet or opus) when the user asks ("cambia a Opus"). ' +
+        'Send your short reply first. Put whatever else they asked in `then`: it is sent to you again after the restart.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          model: { type: 'string', enum: [...MODELS] },
+          then: { type: 'string', description: 'The rest of the request, in the user\'s words, e.g. "entra al calendario"' },
+          lang: { type: 'string', description: 'es or en' },
+        },
+        required: ['model'],
+      },
+    },
+    ...(connectorInfo.connectors.length ? [{
+      name: 'connector',
+      description: `Use one of the user's connectors, asleep until called: ${connectorInfo.connectors.join(', ')}. ` +
+        'Wakes it in a separate assistant that only sees that connector and returns its answer. Follow-ups within ' +
+        '10 minutes continue the same conversation. Read-only unless allow_changes is true (only after the user confirmed).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Connector, e.g. "Dropi" or "Google Calendar"' },
+          request: { type: 'string', description: 'What to do, in the user\'s words and language, with any needed detail' },
+          allow_changes: { type: 'boolean', description: 'Let it create, send, edit or delete. Only after the user said yes.' },
+        },
+        required: ['name', 'request'],
+      },
+    }] : []),
     {
       name: 'edit_message',
       description: 'Edit a previously sent reply.',
@@ -301,22 +611,63 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         // Generate TTS audio in parallel
         const audioPromise = generateTTS(text)
 
-        // Handle file attachments
-        const files = (args.files as string[] | undefined) ?? []
-        if (files[0]) {
-          mkdirSync(OUTBOX_DIR, { recursive: true })
-          const ext = extname(files[0]).toLowerCase()
-          const out = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`
-          copyFileSync(files[0], join(OUTBOX_DIR, out))
+        // Images to show in the chat: copied to the outbox under unguessable names
+        const files = ((args.files as string[] | undefined) ?? []).slice(0, 6)
+        const images: string[] = []
+        for (const f of files) {
+          try {
+            const ext = extname(f).toLowerCase()
+            if (!['.png', '.jpg', '.jpeg', '.gif', '.heic', '.webp'].includes(ext)) continue
+            mkdirSync(OUTBOX_DIR, { recursive: true })
+            const out = `img-${Date.now()}-${crypto.randomUUID().slice(0, 12)}${ext}`
+            copyFileSync(f, join(OUTBOX_DIR, out))
+            images.push(`/files/${out}`)
+          } catch (e) { log(`attachment skipped (${f}): ${e}`) }
         }
 
         const audioUrl = await audioPromise
-        broadcast({ type: 'reply', id, text, audio_url: audioUrl })
+        const tokens = turnTokens(args.reply_to as string | undefined)
+        const msg: WireOut = { type: 'reply', id, text, audio_url: audioUrl,
+          ...(images.length ? { images } : {}), ...(tokens ? { tokens } : {}) }
+        unacked.set(id, { msg, at: Date.now() })
+        broadcast(msg)
+        if (!clients.size) log('📵 iPhone not connected: the reply will be sent when it reconnects')
+        followTokens(id, args.reply_to as string | undefined, tokens)
         for (const w of replyWaiters.splice(0)) w(text)
         logActivity({ ts: new Date().toISOString(), direction: 'out', source: 'claude', text: text.slice(0, 100) })
         log(`→ reply: ${text.slice(0, 80)}${text.length > 80 ? '...' : ''}`)
 
-        return { content: [{ type: 'text', text: `sent ${id}${audioUrl ? ' (with audio)' : ''}` }] }
+        return { content: [{ type: 'text', text: `sent ${id}${audioUrl ? ' (with audio)' : ''}${images.length ? `, ${images.length} image(s)` : ''}` }] }
+      }
+
+      case 'screenshot': {
+        const shot = await captureWindow(args.app as string | undefined)
+        if (shot.error) return { content: [{ type: 'text', text: shot.error }], isError: true }
+        return { content: [{ type: 'text', text: `Saved ${shot.path} — attach it with reply files to send it to the iPhone.` }] }
+      }
+
+      case 'switch_model': {
+        const model = String(args.model ?? '')
+        if (!(MODELS as readonly string[]).includes(model)) return { content: [{ type: 'text', text: `Models: ${MODELS.join(', ')}` }], isError: true }
+        const running = procInfo(process.ppid)?.cmd.match(/--model[= ](\w+)/)?.[1]
+        if (running === model) return { content: [{ type: 'text', text: `Already on ${model}: just go on with the request.` }] }
+        settings.model = model
+        saveSettings()
+        if (!process.env.AIRCLAUDE_LOOP) {
+          return { content: [{ type: 'text', text: `Saved ${model} for next time. Claude wasn't started with ./start.sh, so restart it by hand.` }] }
+        }
+        const then = String(args.then ?? '').trim()
+        if (then) writeFileSync(PENDING_FILE, JSON.stringify({ text: then, lang: args.lang, at: Date.now() }))
+        if (!restartClaudeForModel()) {
+          rmSync(PENDING_FILE, { force: true })
+          return { content: [{ type: 'text', text: `Saved ${model}, but Claude was not started by start.sh: restart it by hand.` }], isError: true }
+        }
+        return { content: [{ type: 'text', text: `Restarting on ${model}${then ? `; "${then}" comes back to you after the restart` : ''}. End the turn now.` }] }
+      }
+
+      case 'connector': {
+        const text = await askConnector(String(args.name ?? ''), String(args.request ?? ''), args.allow_changes === true)
+        return { content: [{ type: 'text', text }] }
       }
 
       case 'edit_message': {
@@ -338,23 +689,32 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
 // Connect MCP over stdio
 await mcp.connect(new StdioServerTransport())
 
+// After a voice model switch: hand Claude the rest of the request once it's up
+try {
+  const pending = JSON.parse(readFileSync(PENDING_FILE, 'utf8'))
+  rmSync(PENDING_FILE, { force: true })
+  if (Date.now() - pending.at < 3 * 60_000) {
+    setTimeout(() => deliver(nextId(), pending.text, 'airpods', undefined, pending.lang), 4000)
+  }
+} catch {}
+
 // ── Deliver messages from iOS to Claude ─────────────────────────────────────
 function deliver(
   id: string,
   text: string,
   source: string,
-  image?: { path: string; name: string }
+  image?: { path: string; name: string },
+  lang?: string,
 ): void {
   void mcp.notification({
     method: 'notifications/claude/channel',
     params: {
       content: text || (image ? `(image from ${source})` : '(empty)'),
+      // Every attribute stays in Claude's context for the rest of the session: only what it needs
       meta: {
-        chat_id: source,
         message_id: id,
-        user: 'phone',
         source,
-        ts: new Date().toISOString(),
+        ...(lang === 'en' || lang === 'es' ? { lang } : {}),
         ...(image ? { file_path: image.path } : {}),
       },
     },
@@ -412,15 +772,17 @@ Bun.serve({
           return r.exitCode === 0 ? r.stdout.toString().trim() : ''
         } catch { return '' }
       }
-      const localName = run(['scutil', '--get', 'LocalHostName'])
+      const localName = process.platform === 'darwin' ? run(['scutil', '--get', 'LocalHostName']) : ''
       let tailscale = ''
-      const ts = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+      const ts = IS_WINDOWS ? 'C:\\Program Files\\Tailscale\\tailscale.exe'
+        : process.platform === 'darwin' ? '/Applications/Tailscale.app/Contents/MacOS/Tailscale' : '/usr/bin/tailscale'
       if (existsSync(ts)) {
         try { tailscale = (JSON.parse(run([ts, 'status', '--json']) || '{}').Self?.DNSName ?? '').replace(/\.$/, '') } catch {}
       }
       const lan = ips.filter(ip => !ip.startsWith('100.'))
       return Response.json({
         ips,
+        // Windows/Linux: the IP on the Wi-Fi (".local" names aren't reliable there)
         preferred: tailscale || (localName ? `${localName}.local` : lan[0] ?? ips[0] ?? 'unknown'),
         lan: localName ? `${localName}.local` : lan[0] ?? '',
         tailscale,
@@ -503,10 +865,7 @@ Bun.serve({
         const body = await req.json() as { text?: string; lang?: string; wait?: number }
         const text = (body.text ?? '').trim()
         if (!text) return Response.json({ error: 'empty' }, { status: 400 })
-        const es = body.lang !== 'en'
-        const prefix = es
-          ? '[Desde Siri con el iPhone bloqueado: lo lee la voz de Siri. Responde MUY breve (1-3 frases), en español y como un amigo, sin listas ni markdown. Si te pido abrir o revisar una web, hazlo con la extensión Claude in Chrome.]'
-          : '[From Siri with the iPhone locked: Siri reads it aloud. Reply VERY briefly (1-3 sentences), like a friend, no lists or markdown.]'
+        const prefix = '[Siri: 1-2 sentences]'
         const waitMs = Math.min(Math.max(body.wait ?? 45, 5), 120) * 1000
         const reply = new Promise<string | null>(resolve => {
           const w = (t: string) => { clearTimeout(timer); resolve(t) }
@@ -517,7 +876,7 @@ Bun.serve({
           replyWaiters.push(w)
         })
         const id = nextId()
-        deliver(id, `${prefix}\n\n${text}`, 'siri')
+        deliver(id, `${prefix} ${text}`, 'siri', undefined, looksSpanish(text) ? 'es' : 'en')
         logActivity({ ts: new Date().toISOString(), direction: 'in', source: 'siri', text: text.slice(0, 100) })
         const answer = await reply
         return Response.json(answer === null ? { pending: true } : { text: answer })
@@ -561,7 +920,7 @@ Bun.serve({
         log(`settings: voice=${settings.voice} model=${settings.model} nod=${!!settings.nod}`)
         return Response.json({ ...settings, restarting })
       }
-      const running = Bun.spawnSync(['ps', '-o', 'command=', '-p', String(process.ppid)]).stdout.toString()
+      const running = procInfo(process.ppid)?.cmd ?? ''
       const m = running.match(/--model[= ](\w+)/)
       return Response.json({
         ...settings,
@@ -644,6 +1003,10 @@ Bun.serve({
       clients.add(ws)
       log(`📱 client connected (${clients.size} total)`)
       ws.send(JSON.stringify({ type: 'status', status: 'connected' }))
+      if (unacked.size) {
+        log(`↻ resending ${unacked.size} unconfirmed repl${unacked.size === 1 ? 'y' : 'ies'}`)
+        resendUnacked(ws)
+      }
     },
     close: ws => {
       clients.delete(ws)
@@ -652,10 +1015,16 @@ Bun.serve({
     message: (_, raw) => {
       try {
         const msg = JSON.parse(String(raw)) as {
+          type?: string
           id?: string
           text?: string
           source?: string
           image?: string  // base64
+          lang?: string   // language the user spoke (en/es)
+        }
+        if (msg.type === 'ack') {  // the iPhone got this reply
+          if (msg.id) unacked.delete(msg.id)
+          return
         }
         const id = msg.id ?? nextId()
         const source = (msg.source ?? 'iphone') as string
@@ -672,7 +1041,7 @@ Bun.serve({
         }
 
         if (msg.text?.trim() || image) {
-          deliver(id, msg.text?.trim() ?? '', source, image)
+          deliver(id, msg.text?.trim() ?? '', source, image, msg.lang)
         }
       } catch (e) {
         log(`WS parse error: ${e}`)
@@ -692,4 +1061,5 @@ log(`   Dashboard:  http://localhost:${PORT}`)
 log(`   Enter token in iOS app → Settings → Channel Token`)
 
 // Auto-open dashboard in default browser
-Bun.spawn(['open', `http://localhost:${PORT}`], { stdout: 'ignore', stderr: 'ignore' })
+if (!process.env.AIRCLAUDE_NO_DASHBOARD) Bun.spawn(IS_WINDOWS ? ['cmd', '/c', 'start', '', `http://localhost:${PORT}`]
+  : [process.platform === 'darwin' ? 'open' : 'xdg-open', `http://localhost:${PORT}`], { stdout: 'ignore', stderr: 'ignore' })

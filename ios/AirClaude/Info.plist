@@ -45,6 +45,8 @@
 	<string>AirClaude connects to your Claude session on your Mac.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>AirClaude usa el movimiento de tus AirPods para que puedas asentir dos veces y empezar a hablar con Claude.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>To save the screenshots Claude sends you to your photos.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AirClaude uses the microphone (on your AirPods) so you can talk to Claude.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

@@ -177,16 +177,31 @@ final class GestureManager: ObservableObject {
 
     // Soft two-note chimes (bell-like: a few harmonics with an exponential decay)
     // instead of plain sine beeps. Rising = "I'm listening", falling = "done".
-    func beepStart() { play(&beepUp, notes: [(659.25, 0), (987.77, 0.075)]) }   // E5 → B5
-    func beepStop() { play(&beepDown, notes: [(987.77, 0), (659.25, 0.075)]) }  // B5 → E5
+    func beepStart() { play(Self.upChime, keep: &beepUp) }    // E5 → B5
+    func beepStop() { play(Self.downChime, keep: &beepDown) }  // B5 → E5
 
-    private func play(_ player: inout AVAudioPlayer?, notes: [(freq: Double, at: Double)]) {
-        if player == nil {
-            player = try? AVAudioPlayer(data: Self.chime(notes))
-            player?.volume = 0.8
+    /// How long a chime lasts: wait this long before changing the audio route
+    static let chimeDuration: TimeInterval = 0.42
+
+    private static let upChime = chime([(659.25, 0), (987.77, 0.075)])
+    private static let downChime = chime([(987.77, 0), (659.25, 0.075)])
+
+    /// A new player every time: one created before an audio route change (iPhone mic ↔
+    /// AirPods mic) can stay silent afterwards. If iOS refuses to play, try once more.
+    private func play(_ data: Data, keep player: inout AVAudioPlayer?, retry: Bool = true) {
+        let p = try? AVAudioPlayer(data: data)
+        p?.volume = 0.8
+        p?.prepareToPlay()
+        player = p
+        if p?.play() != true {
+            print("[Beep] Not played, retrying")
+            guard retry else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self else { return }
+                if data == Self.upChime { self.play(data, keep: &self.beepUp, retry: false) }
+                else { self.play(data, keep: &self.beepDown, retry: false) }
+            }
         }
-        player?.currentTime = 0
-        player?.play()
     }
 
     private static func chime(_ notes: [(freq: Double, at: Double)]) -> Data {

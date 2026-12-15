@@ -33,6 +33,13 @@ class AudioSessionManager {
         standby = true
     }
 
+    /// True when the mic in use is the AirPods (or other Bluetooth) one
+    var onBluetoothMic: Bool {
+        AVAudioSession.sharedInstance().currentRoute.inputs.contains {
+            [.bluetoothHFP, .bluetoothLE].contains($0.portType)
+        }
+    }
+
     var currentInputName: String {
         AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "none"
     }

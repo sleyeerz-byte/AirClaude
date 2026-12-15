@@ -50,6 +50,17 @@ final class VoiceViewModel: ObservableObject {
     @Published var liveText = ""
     @Published var isConnected = false
     @Published var networkAvailable = true
+    /// AirClaude only listens through AirPods (or other Bluetooth earphones with a mic)
+    @Published var airPodsConnected = false
+    private var routeObserver: NSObjectProtocol?
+
+    private func refreshAirPods() {
+        let ports: [AVAudioSession.Port] = [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
+        let now = AVAudioSession.sharedInstance().currentRoute.outputs.contains { ports.contains($0.portType) }
+            || AudioSessionManager.shared.onBluetoothMic
+        if now != airPodsConnected { print("[AirClaude] AirPods \(now ? "connected" : "disconnected")") }
+        airPodsConnected = now
+    }
     /// Something the user should see (missing permission, mic not ready…)
     @Published var problem: Problem?
 
@@ -85,6 +96,11 @@ final class VoiceViewModel: ObservableObject {
         self.bridge = ClaudeBridge(config: cfg)
         speech.setPauseThreshold(cfg.speechPauseThreshold)
 
+        refreshAirPods()
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshAirPods() }
+        }
         bridge.$isConnected.receive(on: RunLoop.main).assign(to: &$isConnected)
         bridge.$networkAvailable.receive(on: RunLoop.main).assign(to: &$networkAvailable)
         speech.$transcribedText.receive(on: RunLoop.main).assign(to: &$liveText)
@@ -99,8 +115,14 @@ final class VoiceViewModel: ObservableObject {
                 }
             }
         }
-        bridge.onReply = { [weak self] text, audioUrl in
-            Task { @MainActor in self?.handleReply(text, audioUrl: audioUrl) }
+        bridge.onReply = { [weak self] text, audioUrl, images, tokens, id in
+            Task { @MainActor in self?.handleReply(text, audioUrl: audioUrl, images: images, tokens: tokens, id: id) }
+        }
+        bridge.onTokens = { [weak self] id, tokens in
+            Task { @MainActor in
+                guard let self, let i = self.transcript.lastIndex(where: { $0.replyId == id }) else { return }
+                self.transcript[i].tokens = tokens
+            }
         }
         bridge.onDisconnect = { [weak self] in
             Task { @MainActor in self?.state = .disconnected }
@@ -361,7 +383,7 @@ final class VoiceViewModel: ObservableObject {
         handleGesture(startDelay: 1.5)   // let Siri finish and release the audio first
     }
 
-    func handleGesture(startDelay: Double = 0.25) {
+    func handleGesture(startDelay: Double = GestureManager.chimeDuration + 0.05) {
         guard gestureMode else { return }
         if speech.isListening {
             let text = speech.transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -394,6 +416,14 @@ final class VoiceViewModel: ObservableObject {
     // MARK: - Listening
 
     func startListening() {
+        refreshAirPods()
+        guard airPodsConnected else {
+            print("[AirClaude] Not listening: no AirPods")
+            flash(L("Connect your AirPods to talk to Claude.", "Conecta tus AirPods para hablar con Claude."))
+            if gestureMode { gestures.beepStop() }
+            state = isConnected ? .idle : .disconnected
+            return
+        }
         if speech.isSpeaking { speech.stopSpeaking() }
         wantsListening = !gestureMode
         if wantsListening { startWatchdog() }
@@ -487,7 +517,7 @@ final class VoiceViewModel: ObservableObject {
     }
 
     private func heard(_ text: String) {
-        if gestureMode { ask(text); return }
+        if gestureMode { gestures.beepStop(); ask(text); return }
         switch wakeWord(text) {
         case .some(let question) where !question.isEmpty: ask(question)
         default: startListening()   // not for Claude, or "Claude" alone (armed)
@@ -518,8 +548,23 @@ final class VoiceViewModel: ObservableObject {
 
     // MARK: - Asking
 
+    private static let noiseWords: Set<String> = ["eh", "em", "ehm", "mm", "mmm", "hm", "hmm", "ah", "oh", "uh", "um", "uhm"]
+
+    /// Nothing to answer: no letters, or only sounds ("ok", "vale", "sí" are real answers and go through)
+    static func isNoise(_ text: String) -> Bool {
+        let words = text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        return words.allSatisfy { noiseWords.contains($0) || $0.count < 2 }
+    }
+
     func ask(_ text: String) {
         guard !waitingReply else { return }
+        // A cough, "eh…" or an accidental gesture: don't spend a whole Claude turn on it
+        guard !Self.isNoise(text) else {
+            print("[AirClaude] Ignored noise: \(text)")
+            liveText = ""
+            resumeAfterTurn()
+            return
+        }
         transcript.append(TranscriptMessage(role: .user, text: text))
         liveText = ""
         guard bridge.isConnected else {
@@ -541,11 +586,10 @@ final class VoiceViewModel: ObservableObject {
         waitingReply = true
         state = .thinking
         musicWhileThinking()
-        let payload = L(
-            "[From AirPods: voice only, no camera. Reply briefly in English, like a friend would (casual, natural fillers); it is read aloud. The message is a speech-to-text transcript and may contain misheard words: infer what I meant from context (e.g. \"cloud\", \"clod\" usually mean \"Claude\"; \"the Claude extension\" is Claude in Chrome). Only ask if it's truly unclear. If I ask you to open, check or search something on a website, always do it with the Claude in Chrome extension in my Chrome.]",
-            "[Desde AirPods: solo voz, sin cámara. Responde breve, en español y como un amigo (con muletillas naturales, tuteando); se lee en voz alta. El mensaje es una transcripción de voz y puede traer palabras mal entendidas: deduce lo que quise decir por el contexto (p. ej. «clavo», «clau», «cloud» o «clod» suelen ser «Claude»; «la extensión de Claude» es Claude en Chrome; nombres propios pueden venir deformados). Pregunta solo si de verdad no se entiende. Si te pido abrir, revisar o buscar algo en una web, hazlo siempre con la extensión Claude in Chrome en mi Chrome.]"
-        ) + "\n\n\(text)"
-        bridge.sendMessage(text: payload, source: "airpods") { [weak self] _ in
+        // The rules (short, spoken, friendly, Chrome for websites) live once in the channel
+        // instructions; repeating them here cost ~150 tokens per message, kept for the whole session.
+        // Only the language of what you said goes along.
+        bridge.sendMessage(text: text, source: "airpods", lang: speech.detectedLanguage) { [weak self] _ in
             guard let self, self.waitingReply else { return }
             self.waitingReply = false
             self.replyTimeout?.cancel()
@@ -553,13 +597,17 @@ final class VoiceViewModel: ObservableObject {
             self.notice(L("The connection dropped. I'll resend it when it's back.", "Se cortó la conexión. Lo reenvío en cuanto vuelva."))
         }
         replyTimeout?.cancel()
+        // Claude can take minutes (e.g. working in Chrome). Stop waiting after 5, but a later
+        // answer is still read out when it arrives (see handleReply).
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.waitingReply else { return }
             self.waitingReply = false
-            self.notice(L("I didn't get an answer. Please ask again.", "No me llegó la respuesta. Pregúntamelo otra vez."))
+            if self.state == .thinking { self.state = .idle; self.resumeAfterTurn() }
+            self.notice(L("Claude is taking long. I'll read the answer when it arrives.",
+                          "Claude está tardando. Te leo la respuesta en cuanto llegue."))
         }
         replyTimeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 150, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: work)
     }
 
     @discardableResult
@@ -571,12 +619,23 @@ final class VoiceViewModel: ObservableObject {
         return true
     }
 
-    private func handleReply(_ text: String, audioUrl: String?) {
-        // Replies go to every connected device: only speak the ones we asked for
-        guard waitingReply else { return }
+    private func handleReply(_ text: String, audioUrl: String?, images: [URL] = [], tokens: TokenUsage? = nil,
+                             id: String? = nil) {
+        var reply = TranscriptMessage(role: .assistant, text: text)
+        reply.images = images
+        reply.tokens = tokens
+        reply.replyId = id
+        if !waitingReply {
+            // A late answer (after the timeout): show it, and read it unless we're busy
+            transcript.append(reply)
+            guard !speech.isListening, !speech.isSpeaking else { return }
+            print("[AirClaude] Late reply, reading it now")
+            transcript.removeLast()
+            waitingReply = true
+        }
         waitingReply = false
         replyTimeout?.cancel()
-        transcript.append(TranscriptMessage(role: .assistant, text: text))
+        transcript.append(reply)
         state = .speaking
         let speak = { [weak self] in
             guard let self, self.state == .speaking else { return }

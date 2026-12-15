@@ -51,12 +51,29 @@ struct AnyCodable: Decodable {
     }
 }
 
+/// Tokens Claude spent on one answer (from the Mac's transcript)
+struct TokenUsage: Equatable {
+    let total: Int     // new input + output
+    let output: Int
+    let context: Int   // size of the conversation it read
+
+    /// "1.2k" style
+    static func short(_ n: Int) -> String {
+        n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1_000_000)
+            : n >= 10_000 ? "\(n / 1000)k"
+            : n >= 1000 ? String(format: "%.1fk", Double(n) / 1000) : "\(n)"
+    }
+}
+
 struct TranscriptMessage: Identifiable {
     let id = UUID()
     let role: Role
     let text: String
     let timestamp: Date
     let toolCalls: [ToolCallResult]
+    var images: [URL] = []
+    var tokens: TokenUsage? = nil
+    var replyId: String? = nil   // the Mac's id, to add the token count when it comes later
 
     enum Role {
         case user

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 760 330" font-family="Cascadia Mono, Consolas, Menlo, monospace">
+  <rect width="760" height="330" rx="10" fill="#0c0c0c"/>
+  <rect width="760" height="34" rx="10" fill="#202020"/>
+  <text x="18" y="22" font-size="12" fill="#ccc" font-family="Segoe UI, Helvetica, Arial, sans-serif">Administrator: Terminal</text>
+  <text x="20" y="66" font-size="13" fill="#cccccc">PS C:\&gt; <tspan fill="#f9f1a5">usbipd list</tspan></text>
+  <text x="20" y="90" font-size="13" fill="#9ca3af">BUSID  VID:PID    DEVICE                                    STATE</text>
+  <text x="20" y="110" font-size="13" fill="#cccccc">1-3    046d:c52b  USB Input Device                          Not shared</text>
+  <rect x="16" y="117" width="728" height="22" fill="#d97757" fill-opacity=".18"/>
+  <text x="20" y="133" font-size="13" fill="#ffffff">1-4    05ac:12a8  Apple Mobile Device USB Composite Device  Not shared</text>
+  <text x="20" y="172" font-size="13" fill="#cccccc">PS C:\&gt; <tspan fill="#f9f1a5">usbipd bind --busid 1-4</tspan></text>
+  <text x="20" y="206" font-size="13" fill="#cccccc">PS C:\&gt; <tspan fill="#f9f1a5">usbipd attach --wsl --busid 1-4</tspan></text>
+  <text x="20" y="228" font-size="13" fill="#9ca3af">usbipd: info: Using WSL distribution 'Ubuntu' to attach; the device will be</text>
+  <text x="20" y="248" font-size="13" fill="#9ca3af">available in all WSL 2 distributions.</text>
+  <text x="20" y="290" font-size="13" fill="#d97757" font-family="Segoe UI, Helvetica, Arial, sans-serif">The bus id (1-4 here) changes from PC to PC: use the one on the “Apple Mobile Device” line.</text>
+</svg>

@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español**
 
-**Habla con Claude Code desde tus AirPods.** Aprietas dos veces la patilla, hablas, y Claude (que corre en tu Mac, con acceso a tus archivos, tu navegador y tus herramientas) te responde al oído. Funciona con el iPhone bloqueado y en el bolsillo, por wifi o por datos móviles.
+**Habla con Claude Code desde tus AirPods.** Aprietas dos veces la patilla, hablas, y Claude (que corre en tu Mac o en tu PC con Windows, con acceso a tus archivos, tu navegador y tus herramientas) te responde al oído. Funciona con el iPhone bloqueado y en el bolsillo, por wifi o por datos móviles.
 
 Es una versión solo de voz de [VisionClaude](https://github.com/mrdulasolutions/visionclaude): no usa cámara ni gafas, solo micrófono y voz.
 
@@ -22,16 +22,22 @@ AirPods ──► iPhone (app AirClaude) ──► Mac: canal AirClaude ──�
 - **Siempre conectado:** si cortas los datos y los vuelves a activar, se reconecta al instante.
   - Si preguntas sin red, guarda la pregunta y la envía en cuanto vuelve la conexión, durante un máximo de 15 minutos.
 - **En segundo plano:** sigue funcionando con la pantalla apagada.
-- **En inglés o en español:** la app viene en inglés; cámbiala a español en ⚙️ → Idioma. Claude responde en tu idioma, breve y para oír. El panel del Mac tiene un botón EN / ES.
+- **Capturas como en WhatsApp:** pídele «entra a … y mándame una captura» y Claude lo abre en tu navegador, hace la captura y la imagen aparece en el chat. Tócala para ampliarla, compartirla o guardarla en Fotos.
+- **Tokens por respuesta:** debajo de cada mensaje de Claude ves cuántos tokens gastó esa respuesta (⚡ 2.3k tokens).
+- **En inglés o en español, cuando quieras:** escucha en los dos a la vez y Claude responde en el idioma en que hablaste, con una voz de ese idioma. ⚙️ → Idioma solo cambia los textos de la app (y decide si no está claro). El panel del Mac tiene un botón EN / ES.
+- **Gasta pocos tokens:** `start.sh` abre Claude en modo ligero, solo con AirClaude y Claude in Chrome: unos 23k tokens por llamada en vez de ~70k con todos tus plugins, skills y conectores. Los ruidos como «eh…» no se envían. `AIRCLAUDE_FULL=1 ./start.sh` lo carga todo; `AIRCLAUDE_EFFORT=medium` hace que piense más.
+- **Conectores dormidos:** tus conectores de claude.ai (Calendar, Gmail, Dropi, Shopify…) no gastan nada hasta que pides uno. «¿Qué tengo mañana?» despierta Calendar en un Claude aparte que solo ve ese conector (~15 s la primera vez, ~7 s las siguientes); tras 10 minutos sin preguntarle, vuelve a dormirse. Solo puede leer; para crear, enviar o borrar te pregunta antes. `AIRCLAUDE_CONNECTOR_MODEL` elige su modelo (haiku por defecto).
+- **Cambia de modelo con la voz:** «cambia a Opus y entra al calendario» reinicia Claude con Opus (la conversación sigue) y luego hace el resto del pedido solo.
 
 ## Qué necesitas
 
 | | |
 |---|---|
-| Mac | macOS 14 o superior, con **Xcode** (gratis en la App Store) |
+| Ordenador | Un **Mac** (macOS 14+, con Xcode) **o un PC con Windows 10/11** (mira [Windows](#windows-pc-en-vez-de-mac)) |
 | Claude Code | Con tu cuenta de Claude (plan Pro o Max): [instalación](https://docs.claude.com/en/docs/claude-code/setup) |
 | iPhone | iOS 17 o superior, y un cable para instalar la app |
-| Auriculares | AirPods (cualquier modelo) o cualquier auricular Bluetooth con botones |
+| Auriculares | AirPods (cualquier modelo) o cualquier auricular Bluetooth con botones. **Obligatorios**: la app solo escucha por su micrófono |
+| Dictado | **Importante.** iPhone → Ajustes → General → Teclado → **Activar dictado**, con los teclados de español y/o inglés añadidos. En iOS 26 AirClaude te escucha con ese modelo de dictado; sin él casi no te entiende. AirClaude → ⚙️ → **Dictado** muestra si está listo y descarga lo que falte |
 | Apple ID | Vale uno **gratuito** |
 | Opcional | [Tailscale](https://tailscale.com) (gratis) para usarlo **fuera de casa** con datos móviles |
 
@@ -80,6 +86,76 @@ La primera vez Claude Code te pide confirmar que quieres cargar el canal de desa
 En la app pulsa ⚙️, escribe **Servidor**, **Puerto** y **Token**, y pulsa **Conectar**. El punto debe ponerse verde.
 
 Ahora aprieta dos veces la patilla de los AirPods, oirás el pitido agudo, y di por ejemplo: *«¿qué tengo pendiente hoy?»*.
+
+## Windows (PC en vez de Mac)
+
+AirClaude también funciona en un PC con Windows 10/11. En Windows corren Claude Code, el canal, la voz Kokoro y las capturas. La app del iPhone se compila e instala **sin Mac ni Xcode**, con [xtool](https://github.com/xtool-org/xtool) dentro de WSL (Linux dentro de Windows).
+
+![Instalación en Windows: Windows corre Claude cada día, WSL solo sirve para instalar la app](docs/img/windows-setup.svg)
+
+### W1. Prepara Windows (una vez)
+
+1. Instala [Git para Windows](https://git-scm.com/download/win) si no lo tienes. Luego abre **Terminal** (o PowerShell) y ejecuta:
+   ```powershell
+   git clone https://github.com/sleyeerz-byte/AirClaude.git
+   cd AirClaude
+   .\setup.cmd
+   ```
+   También puedes hacer doble clic en `setup.cmd` desde el Explorador. Instala lo que falte ([Bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), [Claude Code](https://docs.claude.com/en/docs/claude-code/setup)), prepara el canal, te ofrece descargar la voz Kokoro (~340 MB) y abre el puerto 18790 en el firewall si lo ejecutas como administrador.
+2. Ejecuta `claude` una vez para iniciar sesión con tu cuenta de Claude.
+3. La primera vez que arranca el servidor, Windows pregunta por **bun**. Marca **Redes privadas** y pulsa **Permitir acceso**. Sin esto el iPhone no se puede conectar.
+
+   ![Aviso del Firewall de Windows Defender: marca Redes privadas y pulsa Permitir acceso](docs/img/windows-firewall.svg)
+
+### W2. Instala la app del iPhone con xtool (sin Mac)
+
+xtool compila apps de iOS en Linux; en Windows funciona dentro de **WSL**. Se hace una vez, y otra vez cada 7 días si usas un Apple ID gratis.
+
+1. **WSL con Ubuntu.** En PowerShell **como administrador** ejecuta esto y reinicia el PC. Ubuntu te pedirá crear un usuario y contraseña de Linux. [Guía de Microsoft](https://learn.microsoft.com/es-es/windows/wsl/install)
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+2. **USB hacia WSL (usbipd).** Instala [usbipd-win](https://github.com/dorssel/usbipd-win/releases) (o `winget install --exact dorssel.usbipd-win`). Instala también [Dispositivos Apple](https://apps.microsoft.com/detail/9np83lwlpz9k) (o iTunes) para que Windows tenga los drivers del iPhone. Conecta el iPhone, desbloquéalo, toca **Confiar**, y en una terminal **de administrador** ejecuta:
+   ```powershell
+   usbipd list
+   usbipd bind --busid 1-4
+   usbipd attach --wsl --busid 1-4
+   ```
+   ![usbipd list muestra la línea Apple Mobile Device; haz bind y attach con ese bus id](docs/img/windows-usbipd.svg)
+
+   Usa el bus id de la línea «Apple Mobile Device». `bind` solo hace falta una vez y `attach` cada vez que conectes el iPhone. [Guía de Microsoft](https://learn.microsoft.com/es-es/windows/wsl/connect-usb)
+3. **Swift en Ubuntu.** Abre **Ubuntu** desde el menú Inicio e instala Swift siguiendo [swift.org/install/linux](https://www.swift.org/install/linux/); ahí está el instalador `swiftly`. Comprueba que funciona con `swift --version`. Luego ejecuta:
+   ```bash
+   sudo apt-get install -y usbmuxd libimobiledevice-utils
+   ```
+4. **Xcode.xip.** xtool necesita el SDK de iOS que viene dentro de Xcode. Descarga el `.xip` con el navegador de Windows desde [developer.apple.com/download/all](https://developer.apple.com/download/all/?q=Xcode) (inicia sesión con tu Apple ID; sirve uno gratis). No lo instalas: solo le pasas el archivo a xtool.
+5. **xtool.** En Ubuntu ejecuta: [documentación de xtool](https://github.com/xtool-org/xtool)
+   ```bash
+   curl -fL "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o xtool
+   chmod +x xtool && sudo mv xtool /usr/local/bin/
+   xtool setup
+   ```
+   `xtool setup` te pregunta cómo iniciar sesión: elige **Password** para un Apple ID gratis, o API Key si pagas el Developer Program. Después te pide la ruta del Xcode.xip. Los archivos de Windows están en `/mnt/c`, por ejemplo `/mnt/c/Users/<tú>/Downloads/Xcode_27.1.xip`.
+6. **Tu identificador.** Edita `ios/xtool.yml` y cambia `bundleID: com.example.airclaude` por uno tuyo, como `com.tunombre.airclaude`.
+7. **Compila e instala.** Con el iPhone conectado, ejecuta:
+   ```bash
+   cd /mnt/c/Users/<tú>/AirClaude/ios
+   xtool dev
+   ```
+   La primera compilación tarda varios minutos. xtool firma la app con tu Apple ID y la instala.
+8. **En el iPhone**, activa el **Modo de desarrollador**. Después confía en tu Apple ID en **Ajustes → General → VPN y gestión de dispositivos** y abre AirClaude.
+
+   ![Ajustes del iPhone: activa el Modo de desarrollador y confía en tu Apple ID](docs/img/iphone-trust.svg)
+
+> **Cada 7 días** (Apple ID gratis): conecta el iPhone, ejecuta `usbipd attach --wsl --busid <id>` en Windows y otra vez `xtool dev` en Ubuntu.
+>
+> **Posible limitación con xtool:** las frases de Siri salen de un paso de compilación de Xcode que xtool puede no hacer. Todo lo demás funciona igual: los gestos de los AirPods, asentir, la voz, las imágenes y los tokens.
+
+### W3. Arranca Claude en Windows
+
+Haz doble clic en **`start.cmd`** (o ejecuta `.\start.cmd`). Muestra el **Servidor** (la IP del PC en tu wifi, o su nombre de Tailscale), el **Puerto** y el **Token**, arranca la voz Kokoro y mantiene el PC despierto mientras la ventana esté abierta. Luego conecta la app como en el [paso 4](#4-conecta-la-app). El panel también está en http://localhost:18790.
+
+Para usarlo con datos móviles, instala [Tailscale para Windows](https://tailscale.com/download/windows) en el PC y Tailscale en el iPhone, con la misma cuenta en los dos.
 
 ## Usarlo fuera de casa (datos móviles)
 
@@ -160,6 +236,11 @@ El **modelo de Claude** se elige en el mismo sitio: Haiku (el más rápido), Son
 | El gesto no hace nada | Mira «Último gesto detectado» en Ajustes. Si está vacío, pausa la música de otras apps y abre AirClaude una vez |
 | La app no abre tras unos días | Caducó (Apple ID gratuito): conecta el iPhone y pulsa ▶ en Xcode |
 | Claude contesta en la terminal pero no en el iPhone | Usa el `./start.sh` de esta carpeta: carga el canal y el permiso para responder |
+| Claude no puede mandar capturas (Mac) | La app donde corre `./start.sh` (Terminal, iTerm…) necesita permiso en **Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla**. Actívalo y reinicia `./start.sh` |
+| Las capturas salen negras (Windows) | Algunos navegadores bloquean la captura con la aceleración por hardware activada. Desactiva «Usar aceleración de gráficos» en los ajustes del navegador y no dejes la ventana minimizada |
+| El iPhone no se conecta al PC (Windows) | Permite **bun** en el Firewall de Windows para redes privadas (Seguridad de Windows → Firewall → Permitir una aplicación) y comprueba que tu wifi esté marcada como red *Privada* |
+| `xtool dev` no ve el iPhone | Vuelve a ejecutar `usbipd attach --wsl --busid <id>` (cada vez que lo conectes), desbloquea el iPhone y toca Confiar |
+| Te entiende mal o se queda en «Te escucho» | Activa el dictado (General → Teclado → Activar dictado) y comprueba que AirClaude → ⚙️ → Dictado dice *Listo*. Habla con los AirPods puestos |
 | La voz suena robótica | iPhone → Ajustes → Accesibilidad → Contenido leído → Voces → Español → descarga una voz «Mejorada» o «Premium» |
 
 ## ⚠️ Seguridad: léelo
@@ -173,12 +254,18 @@ El **modelo de Claude** se elige en el mismo sitio: Haiku (el más rápido), Son
 
 ```
 AirClaude/
-├── setup.sh            Instalación (una vez)
-├── start.sh            Arranca Claude con el canal (cada vez)
+├── setup.sh            Instalación en Mac (una vez)
+├── start.sh            Arranca Claude con el canal en Mac (cada vez)
+├── setup.cmd           Instalación en Windows (una vez)
+├── start.cmd           Arranca Claude en Windows (cada vez)
+├── windows/            Los scripts de PowerShell que usan setup.cmd y start.cmd
+├── docs/img/           Imágenes de esta guía
 ├── channel/            Servidor MCP (Bun) que une el iPhone con Claude Code
 ├── tts/                Voz Kokoro local (los modelos se descargan aparte)
 └── ios/
-    ├── project.yml     Proyecto (xcodegen)
+    ├── project.yml     Proyecto de Xcode (xcodegen, en Mac)
+    ├── Package.swift   La misma app como paquete Swift, para xtool (Windows/Linux)
+    ├── xtool.yml       Ajustes de xtool (tu bundle id)
     └── AirClaude/      App de iPhone (SwiftUI)
         ├── VoiceView.swift, VoiceViewModel.swift
         └── Shared/     Conexión, voz, gestos, cabeza, audio, Siri y el aspecto de cristal

@@ -19,7 +19,9 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     }
 
     // Callbacks
-    var onReply: ((String, String?) -> Void)?    // (text, audioURL?)
+    var onReply: ((String, String?, [URL], TokenUsage?, String?) -> Void)?    // (text, audioURL?, images, tokens, id)
+    /// The token count of a reply, sent once Claude Code has written it down
+    var onTokens: ((String, TokenUsage) -> Void)?
     var onSettings: (([String: Any]) -> Void)?   // settings changed on the Mac (dashboard)
     var onStatus: ((String) -> Void)?
     var onThinking: ((String) -> Void)?
@@ -35,6 +37,13 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     private var wantsConnection = false
     /// Bumped on every new socket so callbacks from old sockets are ignored
     private var generation = 0
+    /// Reply ids already handled: the Mac resends unconfirmed replies after a reconnect
+    private var seenReplies: [String] = []
+
+    private static func tokens(_ value: Any?) -> TokenUsage? {
+        guard let t = value as? [String: Any], let total = t["total"] as? Int else { return nil }
+        return TokenUsage(total: total, output: t["output"] as? Int ?? 0, context: t["context"] as? Int ?? 0)
+    }
     private var reconnectWork: DispatchWorkItem?
     private var pingTimer: Timer?
     private let pathMonitor = NWPathMonitor()
@@ -178,6 +187,13 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
                 self.onStatus?(status)
 
             case "reply":
+                if let id = json["id"] as? String {
+                    // Confirm it so the Mac stops resending it
+                    self.webSocket?.send(.string("{\"type\":\"ack\",\"id\":\"\(id)\"}")) { _ in }
+                    if self.seenReplies.contains(id) { return }
+                    self.seenReplies.append(id)
+                    if self.seenReplies.count > 100 { self.seenReplies.removeFirst(50) }
+                }
                 let replyText = json["text"] as? String ?? ""
                 let audioUrl = json["audio_url"] as? String
                 let fullAudioUrl: String?
@@ -186,8 +202,16 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
                 } else {
                     fullAudioUrl = nil
                 }
-                print("[Bridge] Reply: \(replyText.prefix(80))...")
-                self.onReply?(replyText, fullAudioUrl)
+                let base = "http://\(self.config.gatewayHost):\(self.config.gatewayPort)"
+                let images = (json["images"] as? [String] ?? []).compactMap { URL(string: base + $0) }
+                let tokens = Self.tokens(json["tokens"])
+                print("[Bridge] Reply: \(replyText.prefix(80))... images: \(images.count)")
+                self.onReply?(replyText, fullAudioUrl, images, tokens, json["id"] as? String)
+
+            case "tokens":
+                if let id = json["id"] as? String, let tokens = Self.tokens(json["tokens"]) {
+                    self.onTokens?(id, tokens)
+                }
 
             case "settings":
                 self.onSettings?(json)
@@ -205,7 +229,7 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     // MARK: - Send Messages
 
     /// Send text + optional image via WebSocket (channel mode)
-    func sendMessage(text: String, image: Data? = nil, source: String = "iphone", onError: ((Error) -> Void)? = nil) {
+    func sendMessage(text: String, image: Data? = nil, source: String = "iphone", lang: AppLanguage? = nil, onError: ((Error) -> Void)? = nil) {
         guard mode == .channel else {
             // Fallback to REST
             Task { try? await chatREST(text: text, images: image.map { [$0] } ?? []) }
@@ -217,6 +241,7 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
             "text": text,
             "source": source,
         ]
+        if let lang { payload["lang"] = lang.rawValue }
 
         if let imageData = image {
             payload["image"] = imageData.base64EncodedString()

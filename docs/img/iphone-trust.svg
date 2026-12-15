@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 460" font-family="-apple-system, Helvetica, Arial, sans-serif">
+  <rect width="760" height="460" fill="#f2f2f7"/>
+  <!-- phone 1 -->
+  <rect x="40" y="20" width="320" height="420" rx="42" fill="#000"/>
+  <rect x="52" y="32" width="296" height="396" rx="32" fill="#f2f2f7"/>
+  <text x="72" y="78" font-size="13" fill="#007aff">‹ Privacy &amp; Security</text>
+  <text x="72" y="112" font-size="22" font-weight="700" fill="#000">Developer Mode</text>
+  <rect x="68" y="132" width="264" height="48" rx="10" fill="#fff"/>
+  <text x="84" y="161" font-size="15" fill="#000">Developer Mode</text>
+  <rect x="270" y="143" width="50" height="28" rx="14" fill="#34c759"/>
+  <circle cx="306" cy="157" r="12" fill="#fff"/>
+  <text x="72" y="206" font-size="12" fill="#6b6b70">It restarts the iPhone. Then tap</text>
+  <text x="72" y="222" font-size="12" fill="#6b6b70">“Turn On” and enter your passcode.</text>
+  <text x="72" y="270" font-size="14" font-weight="600" fill="#d97757">Settings → Privacy &amp; Security</text>
+  <text x="72" y="290" font-size="14" font-weight="600" fill="#d97757">→ Developer Mode</text>
+  <!-- phone 2 -->
+  <rect x="400" y="20" width="320" height="420" rx="42" fill="#000"/>
+  <rect x="412" y="32" width="296" height="396" rx="32" fill="#f2f2f7"/>
+  <text x="432" y="78" font-size="13" fill="#007aff">‹ VPN &amp; Device Management</text>
+  <text x="432" y="112" font-size="20" font-weight="700" fill="#000">you@example.com</text>
+  <text x="432" y="146" font-size="12" fill="#6b6b70">Apps from this developer are not</text>
+  <text x="432" y="162" font-size="12" fill="#6b6b70">trusted on this iPhone yet.</text>
+  <rect x="428" y="180" width="264" height="44" rx="10" fill="#fff"/>
+  <text x="502" y="208" font-size="15" fill="#007aff">Trust “you@example.com”</text>
+  <rect x="428" y="240" width="264" height="44" rx="10" fill="#fff"/>
+  <text x="444" y="267" font-size="15" fill="#000">AirClaude</text>
+  <text x="600" y="267" font-size="13" fill="#34c759">Verified</text>
+  <text x="432" y="320" font-size="14" font-weight="600" fill="#d97757">Settings → General</text>
+  <text x="432" y="340" font-size="14" font-weight="600" fill="#d97757">→ VPN &amp; Device Management</text>
+  <text x="432" y="360" font-size="14" font-weight="600" fill="#d97757">→ your Apple ID → Trust</text>
+</svg>

@@ -1,6 +1,8 @@
 import Foundation
 import Speech
 import AVFoundation
+import NaturalLanguage
+import UIKit
 
 // MARK: - ElevenLabs Voice Directory
 
@@ -126,18 +128,20 @@ class SpeechManager: NSObject, ObservableObject {
     @Published var isListening: Bool = false
     @Published var isSpeaking: Bool = false
 
-    // STT
-    // Language comes from AppLanguage (English by default)
+    // STT: English and Spanish listen to the same audio at once; the clearer transcript wins,
+    // so you can speak either language whatever the app language is.
     static var languageCode: String { AppLanguage.current.speechCode }
-    private var speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: SpeechManager.languageCode))
+    /// Language of what you just said (set while listening, kept after it stops)
+    @Published private(set) var detectedLanguage: AppLanguage = .current
 
-    /// Call after changing AppLanguage.current
+    /// Call after changing AppLanguage.current (it only breaks ties now)
     func reloadLanguage() {
         if isListening { stopListening() }
-        speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: SpeechManager.languageCode))
     }
-    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
+    private var lanes: [Lane] = []
+    /// The requests the mic feeds, read from the audio thread
+    private let feedLock = NSLock()
+    nonisolated(unsafe) private var feeding: [AudioSink] = []
     private var audioEngine = AVAudioEngine()
 
     // TTS — ElevenLabs (direct REST, no package)
@@ -149,7 +153,7 @@ class SpeechManager: NSObject, ObservableObject {
 
     // Pause detection
     private var silenceTimer: Timer?
-    private var pauseThreshold: TimeInterval = 1.5
+    private var pauseThreshold: TimeInterval = 2.2
     var onSpeechPause: ((String) -> Void)?
     /// Recognition stopped by itself (audio taken by Siri, another app, an error…)
     var onListeningFailed: ((String) -> Void)?
@@ -196,16 +200,37 @@ class SpeechManager: NSObject, ObservableObject {
     /// Pocket mode: run the iPhone mic continuously; buffers are dropped unless we're listening
     private(set) var standbyRunning = false
 
-    /// Listen through the AirPods mic (clearer than the iPhone mic in a pocket)
-    var preferAirPodsMic = true
     private var onAirPodsMic = false
 
     func startStandby() throws {
         stopListening()
         stopStandby()
-        try AudioSessionManager.shared.configureForStandby()
+        // AirClaude needs AirPods: their mic stays on the whole time, never switched back and forth
+        // (each switch stopped the audio engine, and the recognizers then heard nothing)
+        try AudioSessionManager.shared.configureForStandby(airPods: true)
         try startStandbyEngine()
+        onAirPodsMic = AudioSessionManager.shared.onBluetoothMic
         standbyRunning = true
+        watchEngine()
+    }
+
+    /// iOS stops the engine when the route or format changes (AirPods connect, Siri, a call):
+    /// build it again on the current mic, the recognizers keep listening
+    private var engineObserver: NSObjectProtocol?
+    private func watchEngine() {
+        guard engineObserver == nil else { return }
+        engineObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
+            Task { @MainActor in
+                guard let self, self.standbyRunning,
+                      (note.object as? AVAudioEngine) === self.audioEngine else { return }
+                print("[Speech] Audio changed (\(AudioSessionManager.shared.currentInputName)), restarting the mic")
+                self.audioEngine.stop()
+                self.audioEngine.inputNode.removeTap(onBus: 0)
+                do { try self.startStandbyEngine() } catch { print("[Speech] Mic restart failed: \(error)") }
+                self.onAirPodsMic = AudioSessionManager.shared.onBluetoothMic
+            }
+        }
     }
 
     /// Moves the running mic to another input without ever leaving the recording state
@@ -226,16 +251,18 @@ class SpeechManager: NSObject, ObservableObject {
     }
 
     private func startStandbyEngine() throws {
+        feedLock.lock(); recent = []; feedLock.unlock()
         audioEngine = AVAudioEngine()
         let input = audioEngine.inputNode
         let format = input.outputFormat(forBus: 0)
+        micFormat = format
         print("[Speech] Standby mic: \(format.channelCount) ch, \(format.sampleRate) Hz")
         guard format.channelCount > 0 else {
             throw NSError(domain: "SpeechManager", code: -2,
                           userInfo: [NSLocalizedDescriptionKey: "Standby mic has no input"])
         }
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-            self?.recognitionRequest?.append(buffer)
+            self?.feed(buffer)
         }
         audioEngine.prepare()
         try audioEngine.start()
@@ -265,14 +292,14 @@ class SpeechManager: NSObject, ObservableObject {
                 throw NSError(domain: "SpeechManager", code: -3,
                               userInfo: [NSLocalizedDescriptionKey: "Standby mic stopped"])
             }
-            if preferAirPodsMic && !onAirPodsMic && !moveStandby(toAirPods: true) {
-                // Couldn't switch: make sure the iPhone mic is still running and use it
-                if !audioEngine.isRunning && !moveStandby(toAirPods: false) {
-                    throw NSError(domain: "SpeechManager", code: -3,
-                                  userInfo: [NSLocalizedDescriptionKey: "Standby mic stopped"])
-                }
+            // AirPods came back after the mic fell to the iPhone: move it to them once
+            if !AudioSessionManager.shared.onBluetoothMic && !moveStandby(toAirPods: true) {
+                throw Self.noAirPods
             }
+            // Include what you say while the beep ends and recognition starts
+            listenStart = Date().addingTimeInterval(-0.4)
             startRecognition()
+            logLevels()
             return
         }
         // Stop any current speech first, then wait for audio session to settle
@@ -286,28 +313,18 @@ class SpeechManager: NSObject, ObservableObject {
         // Reconfigure audio session for recording
         do { try AudioSessionManager.shared.configureForVoiceChat() }
         catch { print("[Speech] Audio session error: \(error)") }
+        guard AudioSessionManager.shared.onBluetoothMic else { throw Self.noAirPods }
 
         // Reset audio engine to pick up current route (iPhone mic vs Bluetooth)
         // A fresh engine every time: one created while the session was playback-only
         // (gesture idle, music) keeps a 0-channel input even after switching to the mic
         audioEngine = AVAudioEngine()
 
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = true
-        request.taskHint = .dictation
-        request.contextualStrings = Self.hintWords
-
-        if speechRecognizer?.supportsOnDeviceRecognition == true {
-            request.requiresOnDeviceRecognition = false
-        }
-
-        recognitionRequest = request
-
         let inputNode = audioEngine.inputNode
         // Use the node's ACTUAL output format — this adapts to whatever
         // audio route is active (iPhone mic = 48kHz, Bluetooth HFP = 16kHz)
         let recordingFormat = inputNode.outputFormat(forBus: 0)
+        micFormat = recordingFormat
 
         // Guard against zero-channel format (happens during route transitions)
         print("[Speech] Input format: \(recordingFormat.channelCount) ch, \(recordingFormat.sampleRate) Hz")
@@ -317,44 +334,260 @@ class SpeechManager: NSObject, ObservableObject {
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: recordingFormat) { [weak self] buffer, _ in
-            self?.recognitionRequest?.append(buffer)
+            self?.feed(buffer)
         }
 
+        feedLock.lock(); recent = []; feedLock.unlock()
+        listenStart = Date()
         audioEngine.prepare()
         try audioEngine.start()
-        startRecognition(request)
+        startRecognition()
     }
 
-    private func startRecognition(_ existing: SFSpeechAudioBufferRecognitionRequest? = nil) {
-        let request: SFSpeechAudioBufferRecognitionRequest
-        if let existing { request = existing } else {
-            request = SFSpeechAudioBufferRecognitionRequest()
-            request.shouldReportPartialResults = true
-            request.addsPunctuation = true
-            request.taskHint = .dictation
-        request.contextualStrings = Self.hintWords
-            if speechRecognizer?.supportsOnDeviceRecognition == true { request.requiresOnDeviceRecognition = false }
-            recognitionRequest = request
+    nonisolated private func feed(_ buffer: AVAudioPCMBuffer) {
+        var peak: Float = 0
+        if let data = buffer.floatChannelData?[0] {
+            for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(data[i])) }
         }
+        let copy = Self.copy(buffer)
+        feedLock.lock()
+        let requests = feeding
+        loudest = max(loudest, peak)
+        if let copy {
+            recent.append((copy, Date()))
+            if let first = recent.first, first.1.timeIntervalSinceNow < -Self.keepSeconds { recent.removeFirst() }
+        }
+        feedLock.unlock()
+        for request in requests { request.take(buffer) }
+    }
 
-        recognitionTask = speechRecognizer?.recognitionTask(with: request) { [weak self] result, error in
+    /// The last few seconds of mic audio. A new recognition request starts with what you said
+    /// just before it existed: right after the beep, and while a recognizer restarts
+    nonisolated(unsafe) private var recent: [(AVAudioPCMBuffer, Date)] = []
+    nonisolated private static let keepSeconds: TimeInterval = 3
+
+    nonisolated private static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+              let src = buffer.floatChannelData, let dst = out.floatChannelData else { return nil }
+        out.frameLength = buffer.frameLength
+        for ch in 0..<Int(buffer.format.channelCount) {
+            dst[ch].update(from: src[ch], count: Int(buffer.frameLength))
+        }
+        return out
+    }
+
+    /// Gives a new request the audio since `since`, then live audio, with no gap or repeat
+    private func feed(_ sink: AudioSink, since: Date) {
+        feedLock.lock()
+        for (buffer, at) in recent where at >= since { sink.take(buffer) }
+        feeding = lanes.compactMap(\.sink)
+        feedLock.unlock()
+    }
+
+    /// Loudest sample since the last check (read and reset under feedLock)
+    nonisolated(unsafe) private var loudest: Float = 0
+
+    static let noAirPods = NSError(domain: "SpeechManager", code: -5,
+        userInfo: [NSLocalizedDescriptionKey: L("Connect your AirPods", "Conecta tus AirPods")])
+
+    /// While listening, logs how loud the mic is each second (0 = silence): shows at once
+    /// whether sound reaches the recognizers
+    private func logLevels() {
+        feedLock.lock(); loudest = 0; feedLock.unlock()
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
             Task { @MainActor in
-                guard let self else { return }
-                if let result {
-                    self.transcribedText = result.bestTranscription.formattedString
-                    self.resetSilenceTimer()
-                    if result.isFinal { self.handleFinalResult() }
+                guard let self, self.isListening else { timer.invalidate(); return }
+                self.feedLock.lock(); let level = self.loudest; self.loudest = 0; self.feedLock.unlock()
+                print(String(format: "[Speech] mic %@ level %.3f, engine %@", AudioSessionManager.shared.currentInputName,
+                             level, self.audioEngine.isRunning ? "on" : "OFF"))
+            }
+        }
+    }
+
+    private var listenStart = Date.distantPast
+    private var micFormat: AVAudioFormat?
+
+    private func refreshFeeding() {
+        let requests = lanes.compactMap(\.sink)
+        feedLock.lock(); feeding = requests; feedLock.unlock()
+    }
+
+    private func startRecognition() {
+        let home = AppLanguage.home
+        let order = [home] + AppLanguage.allCases.filter { $0 != home }
+        lanes = order.map(Lane.init).filter { $0.recognizer != nil }
+        detectedLanguage = home
+        transcribedText = ""
+        isListening = true
+        lanes.forEach(startLane)
+    }
+
+    /// iOS 26 SpeechAnalyzer: the dictation model of the keyboard, on the iPhone. Much more
+    /// accurate than SFSpeechRecognizer, and silence doesn't stop it. Falls back to the old one
+    /// when the language isn't downloaded yet (it downloads for next time).
+    private static var analyzerBroken = false
+
+    private func startLane(_ lane: Lane) {
+        if #available(iOS 26, *), !Self.analyzerBroken, !lane.triedAnalyzer {
+            lane.triedAnalyzer = true
+            Task { @MainActor in
+                do {
+                    if try await self.startAnalyzerLane(lane) { return }
+                } catch {
+                    print("[Speech] \(lane.lang.rawValue) SpeechAnalyzer failed: \(error)")
                 }
-                if let error, self.isListening {
-                    print("[Speech] Recognition stopped: \(error.localizedDescription)")
+                guard self.isListening, self.lanes.contains(where: { $0 === lane }) else { return }
+                self.startLane(lane)   // the old recognizer
+            }
+            return
+        }
+        startClassicLane(lane)
+    }
+
+    @available(iOS 26, *)
+    private func startAnalyzerLane(_ lane: Lane) async throws -> Bool {
+        guard let locale = await DictationTranscriber.supportedLocale(
+            equivalentTo: Locale(identifier: lane.lang.speechCode)) else {
+            print("[Speech] \(lane.lang.rawValue): no dictation model for \(lane.lang.speechCode)")
+            return false
+        }
+        let transcriber = DictationTranscriber(locale: locale, contentHints: [.shortForm],
+                                               transcriptionOptions: [.punctuation],
+                                               reportingOptions: [.volatileResults, .frequentFinalization],
+                                               attributeOptions: [])
+        let status = await AssetInventory.status(forModules: [transcriber])
+        if status != .installed {
+            print("[Speech] \(locale.identifier) dictation model \(status), downloading for next time")
+            Task.detached {
+                if let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    try? await request.downloadAndInstall()
+                }
+            }
+            return false
+        }
+        guard let micFormat = micFormat,
+              let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber],
+                                                                         considering: micFormat) else { return false }
+        let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = Self.hints(for: lane.lang)
+        try? await analyzer.setContext(context)
+        try await analyzer.prepareToAnalyze(in: format)
+        guard isListening, lanes.contains(where: { $0 === lane }) else {
+            input.finish(); await analyzer.cancelAndFinishNow(); return true
+        }
+        let sink = AnalyzerSink(to: format, input: input)
+        lane.sink = sink
+        lane.stop = { input.finish(); Task { await analyzer.cancelAndFinishNow() } }
+        lane.results = Task { @MainActor [weak self, weak lane] in
+            do {
+                for try await result in transcriber.results {
+                    guard let self, let lane else { return }
+                    let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
+                    if result.isFinal {
+                        if !text.isEmpty { lane.committed = lane.committed.isEmpty ? text : lane.committed + " " + text }
+                        lane.phrase = ""
+                    } else {
+                        lane.phrase = text
+                    }
+                    self.updateTranscript()
+                }
+            } catch {
+                print("[Speech] \(lane?.lang.rawValue ?? "?") SpeechAnalyzer stopped: \(error)")
+            }
+        }
+        try await analyzer.start(inputSequence: stream)
+        feed(sink, since: listenStart)   // what you said while it was starting
+        print("[Speech] \(lane.lang.rawValue) listening with SpeechAnalyzer (\(locale.identifier))")
+        return true
+    }
+
+    private func startClassicLane(_ lane: Lane) {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.addsPunctuation = true
+        request.taskHint = .dictation
+        request.contextualStrings = Self.hints(for: lane.lang)
+        let firstStart = lane.request == nil && lane.restarts == 0 && lane.committed.isEmpty && lane.phrase.isEmpty
+        lane.request = request
+        lane.sink = request
+        lane.generation += 1
+        let gen = lane.generation
+        lane.task = lane.recognizer?.recognitionTask(with: request) { [weak self, weak lane] result, error in
+            Task { @MainActor in
+                guard let self, let lane, gen == lane.generation,
+                      self.lanes.contains(where: { $0 === lane }) else { return }  // an older phrase
+                if let result {
+                    lane.phrase = result.bestTranscription.formattedString
+                    self.updateTranscript()
+                    // Apple sometimes closes a phrase at a short breath: keep it and listen on;
+                    // the silence timer decides when you're done
+                    if result.isFinal { lane.committed = lane.text; lane.phrase = ""; lane.fresh = true; self.startClassicLane(lane) }
+                    return
+                }
+                guard error != nil, self.isListening else { return }
+                lane.request = nil
+                lane.sink = nil
+                // One language stopped while the other goes on: give it another go, or the
+                // survivor would win every time whatever you speak
+                // ("No speech detected" comes after a few seconds of silence, e.g. while the
+                // AirPods mic wakes up or you think: that's no reason to stop listening)
+                if lane.restarts < 6, !self.lanes.allSatisfy({ $0.request == nil }) {
+                    lane.restarts += 1
+                    lane.committed = lane.text; lane.phrase = ""   // keep what it heard so far
+                    print("[Speech] \(lane.lang.rawValue) recognizer stopped (\(error!.localizedDescription)), restarting")
+                    self.startClassicLane(lane)
+                    return
+                }
+                lane.dead = true
+                self.refreshFeeding()
+                guard self.lanes.allSatisfy(\.dead) else { return }  // the other language goes on
+                if !self.transcribedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // It stopped after you said something (e.g. "no speech detected"): send that
+                    print("[Speech] Recognition ended (\(error!.localizedDescription)), sending what was heard")
+                    self.handleSpeechPause()
+                } else {
+                    print("[Speech] Recognition stopped: \(error!.localizedDescription)")
                     self.stopListening()
-                    self.onListeningFailed?(error.localizedDescription)
+                    self.onListeningFailed?(error!.localizedDescription)
                 }
             }
         }
+        // A restart after an error replays the last 1.5 s, so a word said meanwhile isn't lost;
+        // after a finished phrase it starts clean (that audio is already transcribed)
+        let since = firstStart ? listenStart
+            : lane.fresh ? Date() : max(listenStart, Date().addingTimeInterval(-1.5))
+        lane.fresh = false
+        feed(request, since: since)
+    }
 
-        isListening = true
-        transcribedText = ""
+    /// Spanish gets no English product names: "calendario" would turn into "Calendar"
+    private static func hints(for lang: AppLanguage) -> [String] {
+        lang == .es ? ["Claude", "Claude Code", "extensión de Claude", "Chrome", "Gmail", "Dropi",
+                       "YouTube", "WhatsApp", "Instagram", "Spotify", "Shopify", "AirPods"]
+            : hintWords + ["Dropi"]
+    }
+
+    /// Shows the transcript of the language that fits best. Your main language keeps it unless
+    /// the other one is clearly better: a recognizer turns speech in the other language into
+    /// look-alike words of its own ("Oye, aquí" → "Oy a key"), so close scores mean nothing.
+    private func updateTranscript() {
+        guard let home = lanes.first(where: { !$0.text.isEmpty && $0.lang == AppLanguage.home })
+                ?? lanes.first(where: { !$0.text.isEmpty }) else { return }
+        var best = home
+        if home.lang == AppLanguage.home,
+           let other = lanes.first(where: { $0 !== home && !$0.text.isEmpty }) {
+            let (h, o) = (home.score, other.score)
+            if o > h + 0.25 { best = other }
+            if best.lang != detectedLanguage {
+                print(String(format: "[Speech] %@ %.2f vs %@ %.2f → %@", home.lang.rawValue, h,
+                             other.lang.rawValue, o, best.lang.rawValue))
+            }
+        }
+        detectedLanguage = best.lang
+        transcribedText = best.text
+        resetSilenceTimer()
     }
 
     func stopListening() {
@@ -364,23 +597,31 @@ class SpeechManager: NSObject, ObservableObject {
             audioEngine.stop()
             audioEngine.inputNode.removeTap(onBus: 0)
         }
-        recognitionRequest?.endAudio()
-        recognitionRequest = nil
-        recognitionTask?.cancel()
-        recognitionTask = nil
-        isListening = false
-        // Back to the iPhone mic so music and the answer sound in full quality
-        if standbyRunning && onAirPodsMic {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.standbyRunning, self.onAirPodsMic, !self.isListening else { return }
-                _ = self.moveStandby(toAirPods: false)
-            }
+        for lane in lanes {
+            lane.request?.endAudio(); lane.task?.cancel()
+            lane.stop?(); lane.results?.cancel()
         }
+        lanes = []
+        refreshFeeding()
+        isListening = false
     }
+
+    /// Words that mean the sentence isn't finished ("quiero que…", "and the…"): wait longer
+    private static let unfinishedEndings: Set<String> = [
+        "y", "e", "o", "u", "que", "de", "del", "la", "el", "los", "las", "un", "una", "en", "con", "por",
+        "para", "pero", "porque", "como", "si", "a", "al", "mi", "tu", "su", "entonces", "pues", "o sea",
+        "eh", "em", "mm", "mmm", "este", "bueno", "osea", "cuando", "donde", "and", "or", "the", "an",
+        "to", "of", "in", "on", "for", "with", "but", "because", "so", "um", "uh", "like", "my", "your",
+    ]
 
     private func resetSilenceTimer() {
         silenceTimer?.invalidate()
-        silenceTimer = Timer.scheduledTimer(withTimeInterval: pauseThreshold, repeats: false) { [weak self] _ in
+        let last = transcribedText.split(separator: " ").last.map {
+            $0.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        } ?? ""
+        let unfinished = Self.unfinishedEndings.contains(last)
+        let wait = pauseThreshold + (unfinished ? 1.2 : 0)
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.handleSpeechPause() }
         }
     }
@@ -392,12 +633,6 @@ class SpeechManager: NSObject, ObservableObject {
         onSpeechPause?(text)
     }
 
-    private func handleFinalResult() {
-        let text = transcribedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        stopListening()
-        onSpeechPause?(text)
-    }
 
     // MARK: - TTS
 
@@ -478,14 +713,14 @@ class SpeechManager: NSObject, ObservableObject {
 
     private func speakWithApple(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
-        let lang = AppLanguage.current
-        utterance.voice = AVSpeechSynthesisVoice(language: SpeechManager.languageCode)
+        let lang = AppLanguage.of(text)
+        utterance.voice = AVSpeechSynthesisVoice(language: lang.speechCode)
             ?? AVSpeechSynthesisVoice(language: lang == .en ? "en-US" : "es-ES")
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate
 
         let voices = AVSpeechSynthesisVoice.speechVoices()
         if let premiumVoice = voices.first(where: {
-            $0.language == SpeechManager.languageCode && $0.quality != .default
+            $0.language == lang.speechCode && $0.quality != .default
         }) ?? voices.first(where: {
             $0.language.hasPrefix(lang.rawValue) && $0.quality != .default
         }) {
@@ -514,5 +749,88 @@ extension SpeechManager: AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         Task { @MainActor in self.isSpeaking = false }
+    }
+}
+
+// MARK: - One recognizer per language
+
+/// Recognition in one language. Both lanes hear the same audio; `score` says how much the
+/// transcript looks like real words of that language (a Spanish recognizer turns English into
+/// Spanish-looking nonsense, and the other way round).
+@MainActor
+private final class Lane {
+    let lang: AppLanguage
+    let recognizer: SFSpeechRecognizer?
+    var request: SFSpeechAudioBufferRecognitionRequest?
+    var task: SFSpeechRecognitionTask?
+    var committed = ""
+    var phrase = ""
+    var generation = 0
+    var restarts = 0
+    var dead = false
+    var fresh = false   // restarting after a finished phrase, not after an error
+    var sink: AudioSink?            // where the mic audio goes
+    var triedAnalyzer = false
+    var stop: (() -> Void)?         // SpeechAnalyzer lane
+    var results: Task<Void, Never>?
+
+    init(_ lang: AppLanguage) {
+        self.lang = lang
+        recognizer = SFSpeechRecognizer(locale: Locale(identifier: lang.speechCode))
+    }
+
+    var text: String { committed.isEmpty ? phrase : phrase.isEmpty ? committed : committed + " " + phrase }
+
+    var score: Double {
+        let t = text
+        let checker = UITextChecker()
+        let dict = UITextChecker.availableLanguages.first { $0.hasPrefix(lang.rawValue) } ?? lang.rawValue
+        let words = t.split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
+        guard !words.isEmpty else { return 0 }
+        let known = words.filter {
+            checker.rangeOfMisspelledWord(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length),
+                                          startingAt: 0, wrap: false, language: dict).location == NSNotFound
+        }.count
+        return AppLanguage.probability(of: lang, in: t) * Double(known) / Double(words.count)
+    }
+}
+
+
+/// Takes mic audio: an SFSpeech request or a SpeechAnalyzer input
+protocol AudioSink: AnyObject { func take(_ buffer: AVAudioPCMBuffer) }
+
+extension SFSpeechAudioBufferRecognitionRequest: AudioSink {
+    func take(_ buffer: AVAudioPCMBuffer) { append(buffer) }
+}
+
+/// Converts mic audio to the format SpeechAnalyzer wants and passes it on
+@available(iOS 26, *)
+final class AnalyzerSink: AudioSink, @unchecked Sendable {
+    private let format: AVAudioFormat
+    private let input: AsyncStream<AnalyzerInput>.Continuation
+    private var converter: AVAudioConverter?
+
+    init(to format: AVAudioFormat, input: AsyncStream<AnalyzerInput>.Continuation) {
+        self.format = format
+        self.input = input
+    }
+
+    func take(_ buffer: AVAudioPCMBuffer) {
+        if converter?.inputFormat != buffer.format {   // first buffer, or the mic changed
+            converter = AVAudioConverter(from: buffer.format, to: format)
+        }
+        guard let converter else { return }
+        let ratio = format.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+        var given = false
+        var error: NSError?
+        converter.convert(to: out, error: &error) { _, status in
+            if given { status.pointee = .noDataNow; return nil }
+            given = true
+            status.pointee = .haveData
+            return buffer
+        }
+        if error == nil, out.frameLength > 0 { input.yield(AnalyzerInput(buffer: out)) }
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Speech
 
 @main
 struct AirClaudeApp: App {
@@ -83,6 +84,10 @@ struct VoiceView: View {
                 StatusPill(icon: macIcon, text: macText, color: macColor, active: macBusy)
                 StatusPill(icon: activityIcon, text: activityText, color: activityColor,
                            active: [.listening, .thinking, .speaking].contains(vm.state))
+                StatusPill(icon: vm.airPodsConnected ? "airpodspro" : "airpodspro.chargingcase.wireless",
+                           text: vm.airPodsConnected ? L("AirPods connected", "AirPods conectados")
+                                                     : L("Connect AirPods", "Conecta tus AirPods"),
+                           color: vm.airPodsConnected ? .green : .red)
                 Spacer(minLength: 0)
                 if mac.loaded {
                     Text(mac.modelInfo.name)
@@ -97,6 +102,7 @@ struct VoiceView: View {
             .padding(.bottom, 4)
             .animation(.smooth(duration: 0.25), value: vm.state)
             .animation(.smooth(duration: 0.25), value: vm.isConnected)
+            .animation(.smooth(duration: 0.25), value: vm.airPodsConnected)
         }
         .padding(.bottom, 8)
         .background(alignment: .top) {
@@ -437,6 +443,11 @@ struct VoiceSettingsView: View {
                                         ? (config.nodActivation ? gestureName + " + " + L("nod", "asentir") : gestureName)
                                         : L("“Claude”", "«Claude»"))
                     }
+                    if #available(iOS 26, *) {
+                        NavigationLink { DictationSettingsView() } label: {
+                            SettingsRow(symbol: "mic.badge.plus", color: .red, title: L("Dictation", "Dictado"))
+                        }
+                    }
                     NavigationLink { ShortcutsInfoView() } label: {
                         SettingsRow(symbol: "bolt.fill", color: .indigo, title: L("Siri & shortcuts", "Siri y atajos"))
                     }
@@ -672,7 +683,7 @@ struct ActivationSettingsView: View {
                         Text(String(format: "%.1f s", config.speechPauseThreshold))
                             .monospacedDigit().foregroundStyle(orange)
                     }
-                    Slider(value: $config.speechPauseThreshold, in: 0.8...3.0, step: 0.1) {
+                    Slider(value: $config.speechPauseThreshold, in: 1.2...4.0, step: 0.1) {
                         Text("")
                     } minimumValueLabel: {
                         Image(systemName: "hare").foregroundStyle(.secondary)
@@ -681,8 +692,8 @@ struct ActivationSettingsView: View {
                     }
                 }
             } header: { Text(L("When you stop talking", "Cuando dejas de hablar")) } footer: {
-                Text(L("How much silence to wait before sending what you said.",
-                       "Cuánto silencio espera antes de enviar lo que dijiste."))
+                Text(L("How much silence to wait before sending what you said. If you end on a word like \"and\" or \"the\", it waits a bit longer.",
+                       "Cuánto silencio espera antes de enviar lo que dijiste. Si terminas en una palabra como «y», «que» o «pero», espera un poco más."))
             }
         }
         .navigationTitle(L("Activation", "Activación"))
@@ -759,5 +770,79 @@ struct StatusPill: View {
         .padding(.horizontal, 10).padding(.vertical, 6)
         .liquidGlass(in: Capsule(), tint: color.opacity(active ? 0.3 : 0.14))
         .accessibilityElement(children: .combine)
+    }
+}
+
+
+/// AirClaude hears you with the iPhone's own dictation model: without it it understands very little
+@available(iOS 26, *)
+struct DictationSettingsView: View {
+    @State private var status: [AppLanguage: String] = [:]
+    @State private var downloading = false
+
+    var body: some View {
+        List {
+            Section {
+                Text(L("AirClaude understands you with the iPhone's dictation model. It must be on, with Spanish and English downloaded, or it will barely catch what you say.",
+                       "AirClaude te entiende con el modelo de dictado del iPhone. Tiene que estar activado y con español e inglés descargados, si no casi no te entiende."))
+                    .font(.callout)
+            }
+            Section(L("On this iPhone", "En este iPhone")) {
+                ForEach(AppLanguage.allCases) { lang in
+                    HStack {
+                        Text(lang.name)
+                        Spacer()
+                        Text(status[lang] ?? "…").foregroundStyle(status[lang] == ready ? .green : .secondary)
+                    }
+                }
+                if status.values.contains(where: { $0 != ready }) {
+                    Button(downloading ? L("Downloading…", "Descargando…") : L("Download what's missing", "Descargar lo que falta")) {
+                        Task { await download() }
+                    }
+                    .disabled(downloading)
+                }
+            }
+            Section(L("In the Settings app", "En la app Ajustes")) {
+                Label(L("General › Keyboard › Enable Dictation", "General › Teclado › Activar dictado"), systemImage: "1.circle")
+                Label(L("Keyboards: add Spanish and English", "Teclados: agrega español e inglés"), systemImage: "2.circle")
+                Label(L("Settings › AirClaude › Speech Recognition on", "Ajustes › AirClaude › Reconocimiento de voz activado"), systemImage: "3.circle")
+                Button(L("Open Settings", "Abrir Ajustes")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
+        }
+        .navigationTitle(L("Dictation", "Dictado"))
+        .task { await refresh() }
+    }
+
+    private var ready: String { L("Ready", "Listo") }
+
+    private func transcriber(_ lang: AppLanguage) async -> DictationTranscriber? {
+        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: Locale(identifier: lang.speechCode)) else { return nil }
+        return DictationTranscriber(locale: locale, preset: .progressiveShortDictation)
+    }
+
+    private func refresh() async {
+        for lang in AppLanguage.allCases {
+            guard let t = await transcriber(lang) else { status[lang] = L("Not available", "No disponible"); continue }
+            switch await AssetInventory.status(forModules: [t]) {
+            case .installed: status[lang] = ready
+            case .downloading: status[lang] = L("Downloading", "Descargando")
+            case .supported: status[lang] = L("Not downloaded", "Sin descargar")
+            default: status[lang] = L("Not available", "No disponible")
+            }
+        }
+    }
+
+    private func download() async {
+        downloading = true
+        for lang in AppLanguage.allCases {
+            if let t = await transcriber(lang),
+               let request = try? await AssetInventory.assetInstallationRequest(supporting: [t]) {
+                try? await request.downloadAndInstall()
+            }
+        }
+        downloading = false
+        await refresh()
     }
 }

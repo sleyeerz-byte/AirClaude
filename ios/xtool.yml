@@ -1,0 +1,7 @@
+# xtool settings (build and install from Windows/Linux). Change bundleID to something
+# of your own, e.g. com.yourname.airclaude — with a free Apple ID xtool adds a prefix.
+version: 1
+bundleID: com.example.airclaude
+product: AirClaude
+infoPath: xtool/Info.plist
+iconPath: AirClaude/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png

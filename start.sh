@@ -46,11 +46,25 @@ model() {
     "$STATE/settings.json" 2>/dev/null || echo sonnet
 }
 
+# Lean mode (default): the voice session loads only what it uses. Without it Claude Code
+# also loads every plugin, skill, connector and hook of your own setup: ~60k tokens on
+# every call instead of ~22k. AIRCLAUDE_FULL=1 ./start.sh loads everything as before.
+# AIRCLAUDE_EFFORT=medium (or high) thinks more before answering; low is cheaper and faster.
+LEAN=()
+if [ -z "$AIRCLAUDE_FULL" ]; then
+  export ENABLE_CLAUDEAI_MCP_SERVERS=false
+  LEAN=(--setting-sources project,local --strict-mcp-config --mcp-config .mcp.json
+        --disable-slash-commands --chrome --effort "${AIRCLAUDE_EFFORT:-low}"
+        --tools "Bash,Read,Edit,Write,Glob,Grep,WebSearch,WebFetch")
+  echo "🪶 Lean mode: only AirClaude + Claude in Chrome (AIRCLAUDE_FULL=1 for everything)"
+fi
+
 CONTINUE=""
+export AIRCLAUDE_LOOP=1   # lets the server restart Claude here on a model change
 while true; do
   MODEL=$(model)
   echo "🤖 Claude model: $MODEL"
-  claude $CONTINUE --model "$MODEL" --dangerously-load-development-channels "server:airclaude"
+  claude $CONTINUE --model "$MODEL" "${LEAN[@]}" --dangerously-load-development-channels "server:airclaude"
   if [ -f "$STATE/.restart" ]; then
     rm -f "$STATE/.restart"
     CONTINUE="--continue"

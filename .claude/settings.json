@@ -2,7 +2,23 @@
   "permissions": {
     "allow": [
       "mcp__airclaude__reply",
-      "mcp__airclaude__edit_message"
+      "mcp__airclaude__edit_message",
+      "mcp__airclaude__screenshot",
+      "mcp__airclaude__connector",
+      "mcp__airclaude__switch_model"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun \"$CLAUDE_PROJECT_DIR/channel/ensure-reply.ts\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
