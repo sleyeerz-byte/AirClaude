@@ -60,7 +60,6 @@ if [ -z "$AIRCLAUDE_FULL" ]; then
 fi
 
 CONTINUE=""
-export AIRCLAUDE_LOOP=1   # lets the server restart Claude here on a model change
 while true; do
   MODEL=$(model)
   echo "🤖 Claude model: $MODEL"

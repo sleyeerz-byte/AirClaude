@@ -21,7 +21,7 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, mkdirSync, statSync, copyFileSync, existsSync, readdirSync, rmSync } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, statSync, copyFileSync, existsSync, readdirSync } from 'fs'
 import { homedir, networkInterfaces } from 'os'
 import { join, extname, basename } from 'path'
 import type { ServerWebSocket } from 'bun'
@@ -270,7 +270,6 @@ function log(msg: string) {
 // ── Settings chosen from the app / dashboard: voice and Claude model ─────────
 const SETTINGS_FILE = join(STATE_DIR, 'settings.json')
 const RESTART_FLAG = join(STATE_DIR, '.restart')
-const PENDING_FILE = join(STATE_DIR, '.pending-request')   // what to do after a model switch
 const MODELS = ['haiku', 'sonnet', 'opus'] as const
 // 'iphone' = the phone's own voice; the rest are Kokoro voices
 const VOICES = [
@@ -431,7 +430,8 @@ const mcp = new Server(
       'Websites: to open, check or search something on the web ("abre", "mira", "busca en", "entra a"…) use the',
       'Claude in Chrome tools (mcp__claude-in-chrome__*) in their real Chrome, not WebFetch. If it is not connected, say so.',
       '',
-      'Model ("cambia a Opus y …"): reply in a few words, then call switch_model with the rest of the request in then.',
+      'Model ("cambia a Opus y …"): call switch_model with the rest of the request, and keep sending follow-ups',
+      'through it until they switch back. It does not restart you.',
       '',
       'Calendar, Gmail, Drive, Dropi, Shopify and other accounts: use the connector tool (they sleep until called).',
       'To show something from them (a boarding pass in an email, a file): ask the connector for its exact link, open',
@@ -471,7 +471,9 @@ async function discoverConnectors(): Promise<void> {
     const out = await new Response(p.stdout).text()
     const servers = [...out.matchAll(/^(\S[^\n]*?): /gm)].map(m => m[1]).filter(n => !n.startsWith('Checking'))
     if (!servers.length) return
-    connectorInfo = { servers, connectors: servers.filter(n => n.startsWith('claude.ai ')).map(n => n.slice(10)) }
+    const connectors = servers.filter(n => n.startsWith('claude.ai ')).map(n => n.slice(10))
+    if (!connectors.length && connectorInfo.connectors.length) return   // signed out: keep the known list
+    connectorInfo = { servers, connectors }
     mkdirSync(STATE_DIR, { recursive: true })
     writeFileSync(CONNECTORS_FILE, JSON.stringify(connectorInfo))
   } catch (e) { log(`connector discovery failed: ${e}`) }
@@ -518,6 +520,11 @@ async function askConnector(name: string, request: string, allowChanges: boolean
     awake.delete(match)
     return `${match} did not answer (${(await new Response(p.stderr).text()).slice(0, 200) || 'timeout'}).`
   }
+  if (d.is_error) {
+    awake.delete(match)
+    log(`🔌 ${match} failed: ${String(d.result ?? d.subtype).slice(0, 200)}`)
+    return `${match} could not answer: ${d.result ?? d.subtype}. Tell the user.`
+  }
   if (d.session_id) awake.set(match, { session: d.session_id, last: Date.now() })
   const u = d.usage ?? {}
   log(`🔌 ${match}${resume.length ? ' (awake)' : ' (woken up)'}: ${((Date.now() - t0) / 1000).toFixed(1)} s, ` +
@@ -525,6 +532,60 @@ async function askConnector(name: string, request: string, allowChanges: boolean
   const denied = (d.permission_denials ?? []).map((x: any) => String(x.tool_name).split('__').pop())
   return (d.result ?? '(no answer)') + (denied.length
     ? `\n[Blocked changes: ${[...new Set(denied)].join(', ')}. Ask the user to confirm, then call again with allow_changes: true.]` : '')
+}
+
+// ── Another model without restarting ────────────────────────────────────────
+// Restarting Claude Code on a new model stops at its development-channels warning until someone
+// presses Enter. Instead "cambia a Opus" runs requests in a separate headless Claude on that model,
+// with Chrome and read access to every connector; follow-ups within 10 min continue its conversation.
+const HELPER_DIR = join(STATE_DIR, 'model-runs')
+let helper: { model: string; session: string; last: number } | undefined
+
+async function askModel(model: string, request: string, allowChanges: boolean): Promise<string> {
+  // Composio and similar catch-alls carry huge tool lists: the named connectors are enough
+  const connectors = connectorInfo.servers.filter(s => s.startsWith('claude.ai ') && !/composio/i.test(s)).map(mcpPrefix)
+  const allowed = ['mcp__claude-in-chrome', 'WebSearch', 'WebFetch', 'Read', 'Glob', 'Grep',
+    ...(allowChanges ? connectors : connectors.flatMap(c => READ_PREFIXES.map(p => `${c}__${p}*`)))]
+  const others = connectorInfo.servers.map(mcpPrefix).filter(s => !connectors.includes(s))
+  let plugins: Record<string, boolean> = {}
+  try { plugins = JSON.parse(readFileSync(join(homedir(), '.claude', 'settings.json'), 'utf8')).enabledPlugins ?? {} } catch {}
+  const settings = { enabledPlugins: Object.fromEntries(Object.keys(plugins).map(k => [k, false])) }
+
+  const resume = helper && helper.model === model && Date.now() - helper.last < CONNECTOR_AWAKE_MS ? ['--resume', helper.session] : []
+  const prompt = resume.length ? request
+    : `${request}\n\n(You help a voice assistant: the user hears your answer through AirPods. Answer in 1-3 short plain ` +
+      `sentences in the language of this request. Use the connectors and Claude in Chrome as needed. If they want to see ` +
+      `something, leave it open in the front Chrome tab and say so: a screenshot of it will be sent to their iPhone. ` +
+      `If it needs a change you are not allowed to make, say exactly what you would do.)`
+  mkdirSync(HELPER_DIR, { recursive: true })
+  const t0 = Date.now()
+  const p = Bun.spawn(['claude', '-p', prompt, ...resume, '--model', model, '--output-format', 'json', '--chrome',
+    '--settings', JSON.stringify(settings), '--disable-slash-commands',
+    '--tools', 'WebSearch,WebFetch,Read,Glob,Grep,ToolSearch',
+    '--allowedTools', allowed.join(','), ...(others.length ? ['--disallowedTools', others.join(',')] : [])],
+    // Tool search: connector and Chrome tool lists load only when needed (~104k → ~15k per call); needs ToolSearch in --tools
+    { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', cwd: HELPER_DIR, env: { ...childEnv(), ENABLE_TOOL_SEARCH: 'true' } })
+  const timer = setTimeout(() => p.kill(), 5 * 60_000)
+  const out = await new Response(p.stdout).text()
+  clearTimeout(timer)
+  let d: any
+  try { d = JSON.parse(out.trim().split('\n').pop() ?? '') } catch {
+    helper = undefined
+    return `${model} did not answer (${(await new Response(p.stderr).text()).slice(0, 200) || 'timeout'}).`
+  }
+  if (d.is_error) {   // signed out, usage limit…: nothing worth continuing
+    helper = undefined
+    log(`🧠 ${model} failed: ${String(d.result ?? d.subtype).slice(0, 200)}`)
+    return `${model} could not answer: ${d.result ?? d.subtype}. Tell the user, or answer yourself.`
+  }
+  if (d.session_id) helper = { model, session: d.session_id, last: Date.now() }
+  const u = d.usage ?? {}
+  log(`🧠 ${model}${resume.length ? ' (continues)' : ''}: ${((Date.now() - t0) / 1000).toFixed(1)} s, ${d.num_turns ?? '?'} turns, ` +
+      `${(u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)} tokens ` +
+      `(${u.cache_read_input_tokens ?? 0} cached)`)
+  const denied = (d.permission_denials ?? []).map((x: any) => String(x.tool_name).split('__').pop())
+  return (d.result ?? '(no answer)') + (denied.length
+    ? `\n[Blocked: ${[...new Set(denied)].join(', ')}. Ask the user to confirm, then call again with allow_changes: true.]` : '')
 }
 
 if (!connectorInfo.servers.length) await Promise.race([discoverConnectors(), Bun.sleep(8000)])
@@ -558,14 +619,16 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'switch_model',
-      description: 'Restart Claude Code with another model (haiku, sonnet or opus) when the user asks ("cambia a Opus"). ' +
-        'Send your short reply first. Put whatever else they asked in `then`: it is sent to you again after the restart.',
+      description: 'When the user asks for another model ("cambia a Opus y entra al calendario"): runs the request in a ' +
+        'separate Claude on that model with Chrome and read access to the connectors, and returns its answer. Keep sending ' +
+        'follow-ups here while they use that model (same conversation for 10 min). Switching back to your own model ends it. ' +
+        'To show what it opened, take a screenshot and reply with it.',
       inputSchema: {
         type: 'object',
         properties: {
           model: { type: 'string', enum: [...MODELS] },
-          then: { type: 'string', description: 'The rest of the request, in the user\'s words, e.g. "entra al calendario"' },
-          lang: { type: 'string', description: 'es or en' },
+          request: { type: 'string', description: 'The request, in the user\'s words and language, e.g. "entra al calendario"' },
+          allow_changes: { type: 'boolean', description: 'Let it create, send, edit or delete. Only after the user said yes.' },
         },
         required: ['model'],
       },
@@ -650,19 +713,14 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const model = String(args.model ?? '')
         if (!(MODELS as readonly string[]).includes(model)) return { content: [{ type: 'text', text: `Models: ${MODELS.join(', ')}` }], isError: true }
         const running = procInfo(process.ppid)?.cmd.match(/--model[= ](\w+)/)?.[1]
-        if (running === model) return { content: [{ type: 'text', text: `Already on ${model}: just go on with the request.` }] }
-        settings.model = model
-        saveSettings()
-        if (!process.env.AIRCLAUDE_LOOP) {
-          return { content: [{ type: 'text', text: `Saved ${model} for next time. Claude wasn't started with ./start.sh, so restart it by hand.` }] }
+        const request = String(args.request ?? '').trim()
+        if (model === running) {
+          helper = undefined
+          return { content: [{ type: 'text', text: `Back on ${model}: answer yourself from now on.` }] }
         }
-        const then = String(args.then ?? '').trim()
-        if (then) writeFileSync(PENDING_FILE, JSON.stringify({ text: then, lang: args.lang, at: Date.now() }))
-        if (!restartClaudeForModel()) {
-          rmSync(PENDING_FILE, { force: true })
-          return { content: [{ type: 'text', text: `Saved ${model}, but Claude was not started by start.sh: restart it by hand.` }], isError: true }
-        }
-        return { content: [{ type: 'text', text: `Restarting on ${model}${then ? `; "${then}" comes back to you after the restart` : ''}. End the turn now.` }] }
+        if (!request) return { content: [{ type: 'text', text: `Ready on ${model}. Send the next requests here with switch_model.` }] }
+        const text = await askModel(model, request, args.allow_changes === true)
+        return { content: [{ type: 'text', text }] }
       }
 
       case 'connector': {
@@ -689,14 +747,6 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
 // Connect MCP over stdio
 await mcp.connect(new StdioServerTransport())
 
-// After a voice model switch: hand Claude the rest of the request once it's up
-try {
-  const pending = JSON.parse(readFileSync(PENDING_FILE, 'utf8'))
-  rmSync(PENDING_FILE, { force: true })
-  if (Date.now() - pending.at < 3 * 60_000) {
-    setTimeout(() => deliver(nextId(), pending.text, 'airpods', undefined, pending.lang), 4000)
-  }
-} catch {}
 
 // ── Deliver messages from iOS to Claude ─────────────────────────────────────
 function deliver(

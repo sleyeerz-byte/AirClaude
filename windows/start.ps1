@@ -66,7 +66,6 @@ if (-not $env:AIRCLAUDE_FULL) {
   Write-Host "Lean mode: only AirClaude + Claude in Chrome (set AIRCLAUDE_FULL=1 for everything)"
 }
 $continue = @()
-$env:AIRCLAUDE_LOOP = '1'   # lets the server restart Claude here on a model change
 while ($true) {
   $model = Get-Model
   Write-Host "Claude model: $model"
