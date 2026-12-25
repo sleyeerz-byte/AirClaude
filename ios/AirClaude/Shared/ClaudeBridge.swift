@@ -20,6 +20,8 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
 
     // Callbacks
     var onReply: ((String, String?, [URL], TokenUsage?, String?) -> Void)?    // (text, audioURL?, images, tokens, id)
+    /// "Give me a second, I'll check your calendar": said while Claude keeps working
+    var onInterim: ((String, String?) -> Void)?
     /// The token count of a reply, sent once Claude Code has written it down
     var onTokens: ((String, TokenUsage) -> Void)?
     var onSettings: (([String: Any]) -> Void)?   // settings changed on the Mac (dashboard)
@@ -207,6 +209,11 @@ class ClaudeBridge: NSObject, ObservableObject, URLSessionWebSocketDelegate {
                 let tokens = Self.tokens(json["tokens"])
                 print("[Bridge] Reply: \(replyText.prefix(80))... images: \(images.count)")
                 self.onReply?(replyText, fullAudioUrl, images, tokens, json["id"] as? String)
+
+            case "interim":
+                let path = json["audio_url"] as? String
+                self.onInterim?(json["text"] as? String ?? "",
+                                path.map { "http://\(self.config.gatewayHost):\(self.config.gatewayPort)\($0)" })
 
             case "tokens":
                 if let id = json["id"] as? String, let tokens = Self.tokens(json["tokens"]) {

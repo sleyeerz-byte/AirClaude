@@ -87,6 +87,7 @@ type WireOut =
   | { type: 'thinking'; text: string }
   | { type: 'settings'; nod: boolean }
   | { type: 'tokens'; id: string; tokens: TurnTokens }
+  | { type: 'interim'; text: string; audio_url?: string }
 
 type TurnTokens = { total: number; output: number; context: number }
 
@@ -140,6 +141,14 @@ function followTokens(id: string, replyTo: string | undefined, sent: TurnTokens 
 
 // ── Screenshots of a Mac window (the browser by default) ──────────────────────
 const BROWSERS = ['Google Chrome', 'Brave Browser', 'Arc', 'Microsoft Edge', 'Safari', 'Firefox']
+/** The browser where the Claude extension runs goes first: with Chrome and Brave both open,
+ *  the page Claude opened is in that one */
+function browsersToCapture(): string[] {
+  const ps = Bun.spawnSync(['ps', '-axo', 'ppid=,command=']).stdout.toString()
+  const hosts = [...ps.matchAll(/^\s*(\d+) .*--chrome-native-host/gm)].map(m => procInfo(Number(m[1]))?.cmd ?? '')
+  const first = BROWSERS.filter(b => hosts.some(cmd => cmd.includes(`/${b}.app/`)))
+  return [...first, ...BROWSERS.filter(b => !first.includes(b))]
+}
 const WINDOW_LIST_JS = `ObjC.import('CoreGraphics');
 function run(argv) {
   const want = argv.map(a => a.toLowerCase());
@@ -206,7 +215,7 @@ async function captureWindowWindows(app?: string): Promise<{ path?: string; erro
 
 async function captureWindow(app?: string): Promise<{ path?: string; error?: string }> {
   if (IS_WINDOWS) return captureWindowWindows(app)
-  const apps = app ? [app] : BROWSERS
+  const apps = app ? [app] : browsersToCapture()
   const js = join(STATE_DIR, 'windows.js')
   writeFileSync(js, WINDOW_LIST_JS)
   const found = Bun.spawnSync(['osascript', '-l', 'JavaScript', js, ...apps]).stdout.toString().trim()
@@ -219,6 +228,7 @@ async function captureWindow(app?: string): Promise<{ path?: string; error?: str
     return { error: `macOS blocked the capture of ${owner}: the app running Claude Code (e.g. Terminal) needs ` +
       'Screen Recording permission in System Settings → Privacy & Security → Screen Recording. Tell the user that.' }
   }
+  log(`📸 ${owner}`)
   // Keep it light for the phone: at most 1600 px wide
   Bun.spawnSync(['sips', '-Z', '1600', path])
   return { path }
@@ -226,6 +236,7 @@ async function captureWindow(app?: string): Promise<{ path?: string; error?: str
 
 const clients = new Set<ServerWebSocket<unknown>>()
 let seq = 0
+let repliesSent = 0
 
 /** Replies the iPhone hasn't confirmed yet: sent again when it reconnects (for 15 minutes),
  *  so an answer isn't lost if the phone was offline or asleep when Claude finished. */
@@ -338,14 +349,29 @@ function restartClaudeForModel() {
 // Free local voice (Kokoro, open source) running on this Mac: see ../tts/kokoro_server.py
 const LOCAL_TTS_URL = process.env.AIRCLAUDE_TTS_URL ?? 'http://127.0.0.1:18791/tts'
 
-function looksSpanish(text: string) {
-  return /[áéíóúñ¿¡]/i.test(text) || /\b(que|el|la|los|las|es|para|con|por|pero|oye|mira|bueno)\b/i.test(text)
+const ES_WORDS = new Set(('que el la los las es para con por pero oye mira bueno y a de del en un una te tu tus mi mis me se lo le ' +
+  'su al si no ya dale vale listo claro aqui ahi hoy cuando como esta este eso hay tienes puedo quieres reviso busco abro dame ' +
+  'segundo cambio voy fue son muy mas o nada todo ahora').split(' '))
+const EN_WORDS = new Set(('the is are was and to of in on for with you your it its this that i im ill me my a an be have has not no ' +
+  'do does can will just let give check second sure okay there here what when how got now all done nothing').split(' '))
+let lastLang: 'es' | 'en' | undefined   // language of the user's last message: Claude answers in it
+
+/** Which language to read a sentence in. Common words decide; when they don't, the user's language */
+function spokenLang(text: string): 'es' | 'en' {
+  if (/[áéíóúñ¿¡]/i.test(text)) return 'es'
+  const words = text.toLowerCase().replace(/['’]/g, '').match(/[a-z]+/g) ?? []
+  const es = words.filter(w => ES_WORDS.has(w)).length
+  const en = words.filter(w => EN_WORDS.has(w)).length
+  if (Math.abs(es - en) >= 2) return es > en ? 'es' : 'en'
+  if (lastLang) return lastLang
+  if (es !== en) return es > en ? 'es' : 'en'
+  return VOICES.find(v => v.id === settings.voice)?.lang === 'en' ? 'en' : 'es'
 }
 
 async function generateLocalTTS(text: string): Promise<string | undefined> {
   if (settings.voice === 'iphone') return undefined
   const chosen = VOICES.find(v => v.id === settings.voice)
-  const lang = looksSpanish(text) ? 'es' : 'en'
+  const lang = spokenLang(text)
   // A Spanish voice can't read English well (and vice versa): use the default for that language
   const voice = chosen && chosen.lang === lang ? chosen.id : undefined
   try {
@@ -416,7 +442,12 @@ const mcp = new Server(
       '',
       'Answer ONLY with the reply tool (mcp__airclaude__reply, reply_to = message_id): terminal text never reaches the',
       'iPhone. Exactly one reply per message, even for errors or a question back. If it is deferred, load it with',
-      'ToolSearch "select:mcp__airclaude__reply". After the reply call, end the turn: no terminal text, no summary.',
+      'ToolSearch "select:mcp__airclaude__reply,mcp__airclaude__say_first". After the reply call, end the turn: no terminal text, no summary.',
+      '',
+      'If you need any other tool before you can answer, first call say_first, in the SAME message as that first tool',
+      'call: one short sentence so they know you heard them and what you will check ("Dale, dame un segundo y reviso tu',
+      'calendario"). Say it again only if something takes long and there is real news. Skip it when you can answer at',
+      'once. It never replaces the reply, which must not repeat it.',
       '',
       'Language: reply in the lang attribute (es = Spanish, en = English); without it, in the language of the message.',
       '',
@@ -608,12 +639,22 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: 'say_first',
+      description: 'Says one short sentence through the AirPods while you keep working ("Dale, dame un segundo y reviso tu correo"). ' +
+        'Call it together with your first tool call whenever the answer needs tools. Then still send the reply.',
+      inputSchema: {
+        type: 'object',
+        properties: { text: { type: 'string', description: 'One short spoken sentence, in the language of the message' } },
+        required: ['text'],
+      },
+    },
+    {
       name: 'screenshot',
       description: 'Capture a window on the Mac as a PNG to send to the iPhone with reply files. By default the front browser window (Chrome, Brave, Arc, Edge, Safari, Firefox). Returns the file path.',
       inputSchema: {
         type: 'object',
         properties: {
-          app: { type: 'string', description: 'App name to capture instead of the browser, e.g. "Brave Browser", "Finder" (optional)' },
+          app: { type: 'string', description: 'App name to capture instead of the browser, e.g. "Finder". Leave it out for a page Claude in Chrome opened: the right browser is found on its own (it may be Brave, Edge…)' },
         },
       },
     },
@@ -670,6 +711,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
       case 'reply': {
         const text = args.text as string
         const id = nextId()
+        repliesSent++
 
         // Generate TTS audio in parallel
         const audioPromise = generateTTS(text)
@@ -701,6 +743,19 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         log(`→ reply: ${text.slice(0, 80)}${text.length > 80 ? '...' : ''}`)
 
         return { content: [{ type: 'text', text: `sent ${id}${audioUrl ? ' (with audio)' : ''}${images.length ? `, ${images.length} image(s)` : ''}` }] }
+      }
+
+      case 'say_first': {
+        const text = String(args.text ?? '').trim()
+        if (!text) return { content: [{ type: 'text', text: 'empty' }], isError: true }
+        // Don't make Claude wait for the voice. If the answer beats it, it's no longer needed
+        const before = repliesSent
+        void generateTTS(text).then(audio_url => {
+          if (repliesSent !== before) return
+          broadcast({ type: 'interim', text, ...(audio_url ? { audio_url } : {}) })
+          log(`→ first: ${text.slice(0, 80)}`)
+        })
+        return { content: [{ type: 'text', text: 'said; go on' }] }
       }
 
       case 'screenshot': {
@@ -756,6 +811,7 @@ function deliver(
   image?: { path: string; name: string },
   lang?: string,
 ): void {
+  if (lang === 'es' || lang === 'en') lastLang = lang
   void mcp.notification({
     method: 'notifications/claude/channel',
     params: {
@@ -926,7 +982,7 @@ Bun.serve({
           replyWaiters.push(w)
         })
         const id = nextId()
-        deliver(id, `${prefix} ${text}`, 'siri', undefined, looksSpanish(text) ? 'es' : 'en')
+        deliver(id, `${prefix} ${text}`, 'siri', undefined, spokenLang(text))
         logActivity({ ts: new Date().toISOString(), direction: 'in', source: 'siri', text: text.slice(0, 100) })
         const answer = await reply
         return Response.json(answer === null ? { pending: true } : { text: answer })

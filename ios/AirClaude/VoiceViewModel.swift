@@ -118,6 +118,9 @@ final class VoiceViewModel: ObservableObject {
         bridge.onReply = { [weak self] text, audioUrl, images, tokens, id in
             Task { @MainActor in self?.handleReply(text, audioUrl: audioUrl, images: images, tokens: tokens, id: id) }
         }
+        bridge.onInterim = { [weak self] text, audioUrl in
+            Task { @MainActor in self?.handleInterim(text, audioUrl: audioUrl) }
+        }
         bridge.onTokens = { [weak self] id, tokens in
             Task { @MainActor in
                 guard let self, let i = self.transcript.lastIndex(where: { $0.replyId == id }) else { return }
@@ -151,7 +154,7 @@ final class VoiceViewModel: ObservableObject {
             if self.state == .speaking || self.speech.isSpeaking {
                 print("[Shake] Stop talking")
                 self.speech.stopSpeaking()
-                self.state = .idle
+                self.state = self.waitingReply ? .thinking : .idle   // only the notice was cut
                 self.gestures.beepStop()
                 self.resumeAfterTurn()
             } else if self.state == .listening {
@@ -233,6 +236,8 @@ final class VoiceViewModel: ObservableObject {
         wantsListening = false
         pending = nil
         replyTimeout?.cancel()
+        afterInterim = []
+        interimToken = nil
         speech.stopListening()
         speech.stopSpeaking()
         bridge.disconnect()
@@ -395,20 +400,33 @@ final class VoiceViewModel: ObservableObject {
             resumeAfterTurn()
         } else if waitingReply {
             gestures.beepStop()
-        } else {
+        } else if !openingMic {
+            openingMic = true
             music.pauseForClaude()
             listenRetries = 4
-            gestures.beepStart()
-            DispatchQueue.main.asyncAfter(deadline: .now() + startDelay) { [weak self] in
-                guard let self else { return }
-                self.startListening()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-                    guard let self, self.gestureMode, self.speech.isListening,
-                          self.speech.transcribedText.isEmpty else { return }
-                    self.speech.stopListening()
-                    self.gestures.beepStop()
-                    self.resumeAfterTurn()
-                }
+            Task { @MainActor in
+                await speech.openAirPodsMic()
+                openingMic = false
+                guard gestureMode, !speech.isListening, !speech.isSpeaking, !waitingReply else { return }
+                beepAndListen(startDelay: startDelay)
+            }
+        }
+    }
+
+    /// A gesture already opening the AirPods mic: a second one is ignored
+    private var openingMic = false
+
+    private func beepAndListen(startDelay: Double) {
+        gestures.beepStart()
+        DispatchQueue.main.asyncAfter(deadline: .now() + startDelay) { [weak self] in
+            guard let self else { return }
+            self.startListening()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, self.gestureMode, self.speech.isListening,
+                      self.speech.transcribedText.isEmpty else { return }
+                self.speech.stopListening()
+                self.gestures.beepStop()
+                self.resumeAfterTurn()
             }
         }
     }
@@ -596,6 +614,10 @@ final class VoiceViewModel: ObservableObject {
             self.pending = (text, Date())
             self.notice(L("The connection dropped. I'll resend it when it's back.", "Se cortó la conexión. Lo reenvío en cuanto vuelva."))
         }
+        armReplyTimeout()
+    }
+
+    private func armReplyTimeout() {
         replyTimeout?.cancel()
         // Claude can take minutes (e.g. working in Chrome). Stop waiting after 5, but a later
         // answer is still read out when it arrives (see handleReply).
@@ -619,8 +641,58 @@ final class VoiceViewModel: ObservableObject {
         return true
     }
 
+    // MARK: "Give me a second" (said while Claude keeps working)
+
+    private var interimToken: UUID?                 // the notice being said now
+    private var afterInterim: [() -> Void] = []     // answers that arrived meanwhile
+
+    private func handleInterim(_ text: String, audioUrl: String?) {
+        guard waitingReply, !text.isEmpty else { return }
+        transcript.append(TranscriptMessage(role: .assistant, text: text))
+        armReplyTimeout()   // Claude is alive: count the wait again from here
+        guard interimToken == nil, !speech.isListening, !speech.isSpeaking else { return }
+        let token = UUID()
+        interimToken = token
+        let hadMusic = musicBackWhileThinking
+        if hadMusic { musicBackWhileThinking = false; music.pauseForClaude() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (hadMusic ? 0.5 : 0)) { [weak self] in
+            guard let self, self.interimToken == token else { return }
+            if let audioUrl, let url = URL(string: audioUrl) {
+                self.speech.playRemoteAudio(url: url) { [weak self] in
+                    Task { @MainActor in self?.interimEnded(token) }
+                }
+            } else {
+                self.speech.speak(text)
+                self.whenSpeechEnds { [weak self] in self?.interimEnded(token) }
+            }
+        }
+        // A call or Siri can cut the audio without telling us: never hold the answer back
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.interimToken == token else { return }
+            self.speech.stopSpeaking()
+            self.interimEnded(token)
+        }
+    }
+
+    private func interimEnded(_ token: UUID) {
+        guard interimToken == token else { return }
+        interimToken = nil
+        let next = afterInterim
+        afterInterim = []
+        guard next.isEmpty else { next.forEach { $0() }; return }
+        guard waitingReply, gestureMode else { return }
+        musicWhileThinking()
+        if !musicBackWhileThinking { gestures.enterIdle() }
+    }
+
     private func handleReply(_ text: String, audioUrl: String?, images: [URL] = [], tokens: TokenUsage? = nil,
                              id: String? = nil) {
+        if interimToken != nil {   // let the notice finish first
+            afterInterim.append { [weak self] in
+                self?.handleReply(text, audioUrl: audioUrl, images: images, tokens: tokens, id: id)
+            }
+            return
+        }
         var reply = TranscriptMessage(role: .assistant, text: text)
         reply.images = images
         reply.tokens = tokens

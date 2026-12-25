@@ -205,9 +205,10 @@ class SpeechManager: NSObject, ObservableObject {
     func startStandby() throws {
         stopListening()
         stopStandby()
-        // AirClaude needs AirPods: their mic stays on the whole time, never switched back and forth
-        // (each switch stopped the audio engine, and the recognizers then heard nothing)
-        try AudioSessionManager.shared.configureForStandby(airPods: true)
+        // Wait on the iPhone mic (its audio is thrown away): with the AirPods mic open, Bluetooth
+        // drops everything you hear to call quality. The AirPods mic opens only for the gesture.
+        try AudioSessionManager.shared.configureForStandby(airPods: false)
+        keepAudio(false)
         try startStandbyEngine()
         onAirPodsMic = AudioSessionManager.shared.onBluetoothMic
         standbyRunning = true
@@ -237,10 +238,15 @@ class SpeechManager: NSObject, ObservableObject {
     /// (iOS lets a background app keep the mic, but not turn it on from scratch)
     private func moveStandby(toAirPods airPods: Bool) -> Bool {
         do {
-            try AudioSessionManager.shared.configureForStandby(airPods: airPods)
-            audioEngine.stop()
-            audioEngine.inputNode.removeTap(onBus: 0)
-            try startStandbyEngine()
+            // The new engine starts before the old one stops, so recording never pauses
+            let old = audioEngine
+            keepAudio(false)
+            do {
+                defer { old.stop(); old.inputNode.removeTap(onBus: 0) }
+                try AudioSessionManager.shared.configureForStandby(airPods: airPods)
+                try startStandbyEngine()
+            }
+            keepAudio(airPods)   // only now, so no iPhone audio slips into what you say
             onAirPodsMic = airPods
             print("[Speech] Standby mic moved to \(AudioSessionManager.shared.currentInputName)")
             return true
@@ -249,6 +255,39 @@ class SpeechManager: NSObject, ObservableObject {
             return false
         }
     }
+
+    private var restWork: DispatchWorkItem?
+
+    /// Opens the AirPods mic for a gesture and waits until its audio arrives (about a second),
+    /// so the beep means "I can hear you now"
+    func openAirPodsMic() async {
+        restWork?.cancel()
+        guard standbyRunning, !AudioSessionManager.shared.onBluetoothMic else { return }
+        let t0 = Date()
+        guard moveStandby(toAirPods: true) else { return }
+        while Date().timeIntervalSince(t0) < 2.5 {
+            if AudioSessionManager.shared.onBluetoothMic && audioEngine.isRunning && hasAudio { break }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        print("[Speech] AirPods mic open after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s: \(AudioSessionManager.shared.onBluetoothMic)")
+    }
+
+    /// Back to the iPhone mic once you finish talking (after the chime): full sound quality again
+    private func restMicSoon() {
+        restWork?.cancel()
+        guard standbyRunning, onAirPodsMic else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.standbyRunning, self.onAirPodsMic, !self.isListening else { return }
+            _ = self.moveStandby(toAirPods: false)
+        }
+        restWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + GestureManager.chimeDuration + 0.3, execute: work)
+    }
+
+    private func keepAudio(_ on: Bool) {
+        feedLock.lock(); keeping = on; recent = []; feedLock.unlock()
+    }
+    private var hasAudio: Bool { feedLock.lock(); defer { feedLock.unlock() }; return !recent.isEmpty }
 
     private func startStandbyEngine() throws {
         feedLock.lock(); recent = []; feedLock.unlock()
@@ -292,7 +331,8 @@ class SpeechManager: NSObject, ObservableObject {
                 throw NSError(domain: "SpeechManager", code: -3,
                               userInfo: [NSLocalizedDescriptionKey: "Standby mic stopped"])
             }
-            // AirPods came back after the mic fell to the iPhone: move it to them once
+            restWork?.cancel()
+            // Normally open already (openAirPodsMic); a retry may find it back on the iPhone
             if !AudioSessionManager.shared.onBluetoothMic && !moveStandby(toAirPods: true) {
                 throw Self.noAirPods
             }
@@ -333,6 +373,7 @@ class SpeechManager: NSObject, ObservableObject {
                          userInfo: [NSLocalizedDescriptionKey: L("The microphone isn't ready, try again", "El micrófono no está listo, inténtalo de nuevo")])
         }
 
+        keepAudio(true)
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: recordingFormat) { [weak self] buffer, _ in
             self?.feed(buffer)
         }
@@ -345,6 +386,8 @@ class SpeechManager: NSObject, ObservableObject {
     }
 
     nonisolated private func feed(_ buffer: AVAudioPCMBuffer) {
+        feedLock.lock(); let wanted = keeping; feedLock.unlock()
+        guard wanted else { return }   // only waiting for a gesture: nothing is kept or analysed
         var peak: Float = 0
         if let data = buffer.floatChannelData?[0] {
             for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(data[i])) }
@@ -363,6 +406,7 @@ class SpeechManager: NSObject, ObservableObject {
 
     /// The last few seconds of mic audio. A new recognition request starts with what you said
     /// just before it existed: right after the beep, and while a recognizer restarts
+    nonisolated(unsafe) private var keeping = false
     nonisolated(unsafe) private var recent: [(AVAudioPCMBuffer, Date)] = []
     nonisolated private static let keepSeconds: TimeInterval = 3
 
@@ -604,6 +648,7 @@ class SpeechManager: NSObject, ObservableObject {
         lanes = []
         refreshFeeding()
         isListening = false
+        restMicSoon()
     }
 
     /// Words that mean the sentence isn't finished ("quiero que…", "and the…"): wait longer

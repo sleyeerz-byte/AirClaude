@@ -5,7 +5,8 @@
       "mcp__airclaude__edit_message",
       "mcp__airclaude__screenshot",
       "mcp__airclaude__connector",
-      "mcp__airclaude__switch_model"
+      "mcp__airclaude__switch_model",
+      "mcp__airclaude__say_first"
     ]
   },
   "hooks": {
